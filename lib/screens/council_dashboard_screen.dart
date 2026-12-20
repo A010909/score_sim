@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'teams_screen.dart';
 import '../models/council.dart';
 import 'council_settings_screen.dart';
 
@@ -178,7 +179,14 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                 _buildNavCircle(
                   icon: Icons.groups_outlined,
                   label: 'Teams',
-                  onTap: () => _showComingSoon('Teams'),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => TeamsScreen(council: _council),
+                      ),
+                    );
+                  },
                 ),
                 _buildNavCircle(
                   icon: Icons.bar_chart,
