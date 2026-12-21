@@ -1,5 +1,8 @@
 import 'dart:math';
-import 'package:material_ui/material_ui.dart';
+
+import 'package:flutter/material.dart';
+
+import '../theme/app_colors.dart';
 import 'wheel_engine.dart';
 
 class WheelPainter extends CustomPainter {
@@ -7,12 +10,12 @@ class WheelPainter extends CustomPainter {
 
   WheelPainter({required this.slices});
 
-  // High-contrast 4-color palette so adjacent slices stay distinct
+  // High-contrast 4-tone Black & Gold palette so adjacent slices stay distinct
   static const List<Color> _palette = [
-    Color(0xFF1E293B), // Dark Slate
-    Color(0xFFCBD5E1), // Light Slate
-    Color(0xFF475569), // Medium Slate
-    Color(0xFFF8FAFC), // Off-White
+    Color(0xFF141414), // Deep Charcoal
+    Color(0xFFD4AF37), // Classic Gold
+    Color(0xFF262626), // Elevated Matte Black
+    Color(0xFFF3E5AB), // Soft Champagne Gold
   ];
 
   @override
@@ -22,7 +25,7 @@ class WheelPainter extends CustomPainter {
     final rect = Rect.fromCircle(center: center, radius: radius);
 
     final borderPaint = Paint()
-      ..color = const Color(0xFF0F172A)
+      ..color = AppColors.background
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
 
@@ -52,9 +55,9 @@ class WheelPainter extends CustomPainter {
       _drawLabel(canvas, center, radius, slice, sliceColor);
     }
 
-    // Outer rim
+    // Gold outer rim
     final rimPaint = Paint()
-      ..color = const Color(0xFF0F172A)
+      ..color = AppColors.gold
       ..style = PaintingStyle.stroke
       ..strokeWidth = 4.0;
     canvas.drawCircle(center, radius, rimPaint);
@@ -82,7 +85,7 @@ class WheelPainter extends CustomPainter {
       text: TextSpan(
         text: slice.segment.label,
         style: TextStyle(
-          color: isDarkBg ? Colors.white : const Color(0xFF0F172A),
+          color: isDarkBg ? AppColors.champagne : AppColors.background,
           fontSize: fontSize,
           fontWeight: FontWeight.bold,
         ),

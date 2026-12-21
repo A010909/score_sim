@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+
 import 'wheel_engine.dart';
 import 'wheel_models.dart';
 import 'wheel_painter.dart';
+import '../theme/app_colors.dart';
 
 class CricketWheelWidget extends StatefulWidget {
   final WheelPreset preset;
@@ -134,23 +136,23 @@ class _CricketWheelWidgetState extends State<CricketWheelWidget>
                 height: 60,
                 decoration: BoxDecoration(
                   color: _isSpinning
-                      ? const Color(0xFF475569)
-                      : const Color(0xFF0F172A),
+                      ? AppColors.surfaceElevated
+                      : AppColors.background,
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 3),
+                  border: Border.all(color: AppColors.gold, width: 3),
                   boxShadow: const [
                     BoxShadow(
-                      color: Colors.black26,
-                      blurRadius: 6,
+                      color: Colors.black54,
+                      blurRadius: 8,
                       offset: Offset(0, 2),
                     ),
                   ],
                 ),
                 alignment: Alignment.center,
-                child: const Text(
+                child: Text(
                   'SPIN',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: _isSpinning ? AppColors.textMuted : AppColors.gold,
                     fontWeight: FontWeight.bold,
                     fontSize: 13,
                     letterSpacing: 1.0,
@@ -174,9 +176,9 @@ class _PointerPainter extends CustomPainter {
       ..lineTo(size.width, 0)
       ..close();
 
-    final fillPaint = Paint()..color = const Color(0xFFDC2626);
+    final fillPaint = Paint()..color = AppColors.danger;
     final borderPaint = Paint()
-      ..color = Colors.white
+      ..color = AppColors.gold
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2;
 

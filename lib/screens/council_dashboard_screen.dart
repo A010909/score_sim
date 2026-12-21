@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_colors.dart';
 import 'teams_screen.dart';
 import '../models/council.dart';
 import 'council_settings_screen.dart';
@@ -58,8 +59,9 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
       width: 76,
       height: 76,
       decoration: BoxDecoration(
-        color: const Color(0xFF1F1F1F),
+        color: AppColors.surfaceElevated,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.gold, width: 1.2),
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,
@@ -73,7 +75,7 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
           : Text(
               _council.name.isNotEmpty ? _council.name[0].toUpperCase() : 'C',
               style: const TextStyle(
-                color: Color(0xFFD4AF37),
+                color: AppColors.gold,
                 fontSize: 32,
                 fontWeight: FontWeight.bold,
               ),
@@ -211,7 +213,7 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                   children: [
                     Icon(
                       Icons.workspace_premium,
-                      color: Color(0xFFD97706),
+                      color: AppColors.gold,
                       size: 24,
                     ),
                     SizedBox(width: 8),

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_colors.dart';
+
 import 'package:image_picker/image_picker.dart';
 
 import '../database/database_helper.dart';
@@ -59,7 +61,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   const Text(
                     'Create Council',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.gold,
+                    ),
                   ),
                   const SizedBox(height: 16),
 
@@ -79,9 +85,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         width: 84,
                         height: 84,
                         decoration: BoxDecoration(
-                          color: const Color(0xFF1F1F1F),
+                          color: AppColors.surfaceElevated,
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFD4AF37)),
+                          border: Border.all(color: AppColors.gold),
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: pickedLogoPath != null
@@ -95,14 +101,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                   Icon(
                                     Icons.add_photo_alternate_outlined,
                                     size: 28,
-                                    color: Color(0xFFD4AF37),
+                                    color: AppColors.gold,
                                   ),
                                   SizedBox(height: 4),
                                   Text(
                                     'Logo',
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: Color(0xFFD4AF37),
+                                      color: AppColors.gold,
                                     ),
                                   ),
                                 ],
@@ -118,7 +124,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Council Name',
                       hintText: 'e.g. International Cricket Council',
-                      border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -140,8 +145,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       _loadCouncils();
                     },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF0F172A),
-                      foregroundColor: Colors.white,
+                      backgroundColor: AppColors.gold,
+                      foregroundColor: Colors.black,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
                     child: const Text(
@@ -240,9 +245,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF141414),
+                      color: AppColors.surface,
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                      border: Border.all(color: AppColors.goldBorder),
                     ),
                     child: Row(
                       children: [

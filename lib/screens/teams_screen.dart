@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import '../theme/app_colors.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -17,8 +19,8 @@ class TeamsScreen extends StatefulWidget {
 }
 
 class _TeamsScreenState extends State<TeamsScreen> {
-  static const Color _gold = Color(0xFFD4AF37);
-  static const Color _cardBlack = Color(0xFF141414);
+  static const Color _gold = AppColors.gold;
+  static const Color _cardBlack = AppColors.surface;
 
   List<Team> _teams = [];
   bool _isLoading = true;

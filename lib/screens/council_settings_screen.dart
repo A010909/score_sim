@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../theme/app_colors.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
 
@@ -69,7 +70,7 @@ class _CouncilSettingsScreenState extends State<CouncilSettingsScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
             child: const Text('Delete'),
           ),
         ],
@@ -153,8 +154,8 @@ class _CouncilSettingsScreenState extends State<CouncilSettingsScreen> {
               icon: const Icon(Icons.delete_outline),
               label: const Text('Delete Council'),
               style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.red,
-                side: const BorderSide(color: Colors.red),
+                foregroundColor: AppColors.danger,
+                side: const BorderSide(color: AppColors.danger),
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
             ),
