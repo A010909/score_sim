@@ -5,6 +5,7 @@ import '../theme/app_colors.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'team_detail_screen.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
 import '../models/team.dart';
@@ -227,19 +228,17 @@ class _TeamsScreenState extends State<TeamsScreen> {
     }
   }
 
-  void _onTeamTap(Team team) {
+  Future<void> _onTeamTap(Team team) async {
     if (_isRemoveMode) {
       _confirmDeleteTeam(team);
       return;
     }
 
-    // Placeholder until we build the Team Detail / Players page next
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('${team.name} — Players page coming next!'),
-        duration: const Duration(seconds: 1),
-      ),
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => TeamDetailScreen(team: team)),
     );
+    _loadTeams();
   }
 
   Widget _buildTeamCircle(Team team) {
