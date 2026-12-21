@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 class AppColors {
   // Core Black Surfaces
-  static const Color background = Color(0xFF0A0A0A); // Deep Black
+  static const Color background = Color(
+    0xFF1E2127,
+  ); // dark-charcoal slate black
   static const Color surface = Color(0xFF141414); // Card Black
   static const Color surfaceElevated = Color(
     0xFF1F1F1F,
