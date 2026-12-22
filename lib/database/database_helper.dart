@@ -24,7 +24,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 5,
+      version: 6,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -48,6 +48,7 @@ class DatabaseHelper {
     await _createPlayersTables(db);
     await _createAppSettingsTable(db);
     await _createTournamentTables(db);
+    await _createTournamentGroupTables(db);
   }
 
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
@@ -68,6 +69,9 @@ class DatabaseHelper {
       );
       await _createAppSettingsTable(db);
       await _createTournamentTables(db);
+    }
+    if (oldVersion < 6) {
+      await _createTournamentGroupTables(db);
     }
   }
 
@@ -149,6 +153,40 @@ class DatabaseHelper {
         created_at TEXT NOT NULL,
         FOREIGN KEY (competition_id) REFERENCES competitions (id) ON DELETE CASCADE,
         FOREIGN KEY (winner_team_id) REFERENCES teams (id) ON DELETE SET NULL
+      )
+    ''');
+  }
+
+  Future<void> _createTournamentGroupTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE edition_teams (
+        edition_id INTEGER NOT NULL,
+        team_id INTEGER NOT NULL,
+        qualification_status TEXT NOT NULL DEFAULT 'none',
+        PRIMARY KEY (edition_id, team_id),
+        FOREIGN KEY (edition_id) REFERENCES tournament_editions (id) ON DELETE CASCADE,
+        FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE tournament_groups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        edition_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        display_order INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (edition_id) REFERENCES tournament_editions (id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE tournament_group_teams (
+        group_id INTEGER NOT NULL,
+        team_id INTEGER NOT NULL,
+        qualification_status TEXT NOT NULL DEFAULT 'none',
+        PRIMARY KEY (group_id, team_id),
+        FOREIGN KEY (group_id) REFERENCES tournament_groups (id) ON DELETE CASCADE,
+        FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE
       )
     ''');
   }
@@ -372,7 +410,6 @@ class DatabaseHelper {
     return result.map((map) => Competition.fromMap(map)).toList();
   }
 
-  /// Suggests the next season number if a competition with [name] already exists.
   Future<int> getNextSeasonNumber(int councilId, String name) async {
     final db = await database;
     final trimmed = name.trim();
@@ -393,7 +430,6 @@ class DatabaseHelper {
     return maxSeason + 1;
   }
 
-  /// Creates (or reuses) a Competition and creates a new TournamentEdition in [year].
   Future<TournamentEdition> createTournament({
     required int councilId,
     required String name,
@@ -470,13 +506,227 @@ class DatabaseHelper {
     return result.map((map) => TournamentEdition.fromJoinedMap(map)).toList();
   }
 
-  /// Deletes a tournament edition (will be triggered from Tournament Settings in P4-T2).
+  Future<TournamentEdition?> getTournamentEditionById(int editionId) async {
+    final db = await database;
+    final result = await db.rawQuery(
+      '''
+      SELECT te.*,
+             c.name AS competition_name,
+             c.council_id AS council_id,
+             t.name AS winner_team_name
+      FROM tournament_editions te
+      INNER JOIN competitions c ON te.competition_id = c.id
+      LEFT JOIN teams t ON te.winner_team_id = t.id
+      WHERE te.id = ?
+      LIMIT 1
+    ''',
+      [editionId],
+    );
+
+    if (result.isEmpty) return null;
+    return TournamentEdition.fromJoinedMap(result.first);
+  }
+
+  Future<int> updateTournamentEdition({
+    required int editionId,
+    required int seasonNumber,
+    String? imagePath,
+  }) async {
+    final db = await database;
+    return await db.update(
+      'tournament_editions',
+      {'season_number': seasonNumber, 'image_path': imagePath},
+      where: 'id = ?',
+      whereArgs: [editionId],
+    );
+  }
+
+  Future<int> completeTournamentEdition({
+    required int editionId,
+    int? winnerTeamId,
+  }) async {
+    final db = await database;
+    return await db.update(
+      'tournament_editions',
+      {
+        'status': TournamentStatus.completed.name,
+        'winner_team_id': winnerTeamId,
+      },
+      where: 'id = ?',
+      whereArgs: [editionId],
+    );
+  }
+
   Future<int> deleteTournamentEdition(int editionId) async {
     final db = await database;
     return await db.delete(
       'tournament_editions',
       where: 'id = ?',
       whereArgs: [editionId],
+    );
+  }
+
+  // --- Participating Teams (Edition Teams) Operations ---
+
+  Future<List<EditionTeam>> getEditionTeams(int editionId) async {
+    final db = await database;
+    final result = await db.rawQuery(
+      '''
+      SELECT t.*, et.edition_id, et.qualification_status
+      FROM teams t
+      INNER JOIN edition_teams et ON t.id = et.team_id
+      WHERE et.edition_id = ?
+      ORDER BY t.name ASC
+    ''',
+      [editionId],
+    );
+
+    return result.map((map) => EditionTeam.fromJoinedMap(map)).toList();
+  }
+
+  Future<void> addTeamsToEdition(int editionId, List<int> teamIds) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final teamId in teamIds) {
+        await txn.insert('edition_teams', {
+          'edition_id': editionId,
+          'team_id': teamId,
+          'qualification_status': QualificationStatus.none.name,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    });
+  }
+
+  /// Removes a team from the tournament and any of its groups.
+  Future<void> removeTeamFromEdition(int editionId, int teamId) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.rawDelete(
+        '''
+        DELETE FROM tournament_group_teams
+        WHERE team_id = ?
+          AND group_id IN (
+            SELECT id FROM tournament_groups WHERE edition_id = ?
+          )
+      ''',
+        [teamId, editionId],
+      );
+
+      await txn.delete(
+        'edition_teams',
+        where: 'edition_id = ? AND team_id = ?',
+        whereArgs: [editionId, teamId],
+      );
+    });
+  }
+
+  Future<int> updateEditionTeamQualification({
+    required int editionId,
+    required int teamId,
+    required QualificationStatus status,
+  }) async {
+    final db = await database;
+    return await db.update(
+      'edition_teams',
+      {'qualification_status': status.name},
+      where: 'edition_id = ? AND team_id = ?',
+      whereArgs: [editionId, teamId],
+    );
+  }
+
+  // --- Tournament Groups Operations ---
+
+  Future<int> createTournamentGroup(int editionId, String name) async {
+    final db = await database;
+    final countResult = await db.rawQuery(
+      'SELECT COUNT(*) as cnt FROM tournament_groups WHERE edition_id = ?',
+      [editionId],
+    );
+    final order = Sqflite.firstIntValue(countResult) ?? 0;
+
+    return await db.insert('tournament_groups', {
+      'edition_id': editionId,
+      'name': name.trim(),
+      'display_order': order,
+    });
+  }
+
+  Future<int> deleteTournamentGroup(int groupId) async {
+    final db = await database;
+    return await db.delete(
+      'tournament_groups',
+      where: 'id = ?',
+      whereArgs: [groupId],
+    );
+  }
+
+  Future<List<TournamentGroup>> getTournamentGroupsWithTeams(
+    int editionId,
+  ) async {
+    final db = await database;
+    final groupRows = await db.query(
+      'tournament_groups',
+      where: 'edition_id = ?',
+      whereArgs: [editionId],
+      orderBy: 'display_order ASC, id ASC',
+    );
+
+    final groups = <TournamentGroup>[];
+    for (final row in groupRows) {
+      final groupId = row['id'] as int;
+      final teamRows = await db.rawQuery(
+        '''
+        SELECT t.*, tgt.group_id, tgt.qualification_status
+        FROM teams t
+        INNER JOIN tournament_group_teams tgt ON t.id = tgt.team_id
+        WHERE tgt.group_id = ?
+        ORDER BY t.name ASC
+      ''',
+        [groupId],
+      );
+
+      final groupTeams = teamRows
+          .map((m) => GroupTeamStanding.fromJoinedMap(m))
+          .toList();
+
+      groups.add(TournamentGroup.fromMap(row, teams: groupTeams));
+    }
+    return groups;
+  }
+
+  Future<void> addTeamsToGroup(int groupId, List<int> teamIds) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final teamId in teamIds) {
+        await txn.insert('tournament_group_teams', {
+          'group_id': groupId,
+          'team_id': teamId,
+          'qualification_status': QualificationStatus.none.name,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    });
+  }
+
+  Future<int> removeTeamFromGroup(int groupId, int teamId) async {
+    final db = await database;
+    return await db.delete(
+      'tournament_group_teams',
+      where: 'group_id = ? AND team_id = ?',
+      whereArgs: [groupId, teamId],
+    );
+  }
+
+  Future<int> updateGroupTeamQualification({
+    required int groupId,
+    required int teamId,
+    required QualificationStatus status,
+  }) async {
+    final db = await database;
+    return await db.update(
+      'tournament_group_teams',
+      {'qualification_status': status.name},
+      where: 'group_id = ? AND team_id = ?',
+      whereArgs: [groupId, teamId],
     );
   }
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'tournament_detail_screen.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
 import '../models/tournament.dart';
@@ -417,16 +418,17 @@ class _TournamentsScreenState extends State<TournamentsScreen> {
         File(tournament.imagePath!).existsSync();
 
     return InkWell(
-      onTap: () {
-        // Placeholder until we build TournamentDetailScreen in P4-T2
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '${tournament.name} (Season ${tournament.seasonNumber}) — Detailed page coming in P4-T2!',
+      onTap: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => TournamentDetailScreen(
+              tournament: tournament,
+              council: widget.council,
             ),
-            duration: const Duration(seconds: 1),
           ),
         );
+        _loadTournaments();
       },
       borderRadius: BorderRadius.circular(18),
       child: Container(
