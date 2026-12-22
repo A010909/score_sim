@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'tournaments_screen.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_colors.dart';
@@ -176,7 +178,14 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                 _buildNavCircle(
                   icon: Icons.emoji_events_outlined,
                   label: 'Tournaments',
-                  onTap: () => _showComingSoon('Tournaments'),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => TournamentsScreen(council: _council),
+                      ),
+                    );
+                  },
                 ),
                 _buildNavCircle(
                   icon: Icons.groups_outlined,

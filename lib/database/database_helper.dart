@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import '../models/council.dart';
 import '../models/player.dart';
 import '../models/team.dart';
+import '../models/tournament.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
@@ -23,7 +24,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 4,
+      version: 5,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -38,12 +39,15 @@ class DatabaseHelper {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         logo_path TEXT,
+        founded_year INTEGER NOT NULL DEFAULT 2025,
         created_at TEXT NOT NULL
       )
     ''');
 
     await _createTeamsTable(db);
     await _createPlayersTables(db);
+    await _createAppSettingsTable(db);
+    await _createTournamentTables(db);
   }
 
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
@@ -57,6 +61,13 @@ class DatabaseHelper {
     }
     if (oldVersion < 4) {
       await _createPlayersTables(db);
+    }
+    if (oldVersion < 5) {
+      await db.execute(
+        'ALTER TABLE councils ADD COLUMN founded_year INTEGER NOT NULL DEFAULT 2025',
+      );
+      await _createAppSettingsTable(db);
+      await _createTournamentTables(db);
     }
   }
 
@@ -99,6 +110,81 @@ class DatabaseHelper {
         FOREIGN KEY (player_id) REFERENCES players (id) ON DELETE CASCADE
       )
     ''');
+  }
+
+  Future<void> _createAppSettingsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )
+    ''');
+
+    await db.insert('app_settings', {
+      'key': 'current_year',
+      'value': '2025',
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  Future<void> _createTournamentTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE competitions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        council_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (council_id) REFERENCES councils (id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE tournament_editions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        competition_id INTEGER NOT NULL,
+        year INTEGER NOT NULL,
+        season_number INTEGER NOT NULL DEFAULT 1,
+        image_path TEXT,
+        status TEXT NOT NULL DEFAULT 'ongoing',
+        winner_team_id INTEGER,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (competition_id) REFERENCES competitions (id) ON DELETE CASCADE,
+        FOREIGN KEY (winner_team_id) REFERENCES teams (id) ON DELETE SET NULL
+      )
+    ''');
+  }
+
+  // --- App-Level Calendar Year Operations ---
+
+  Future<int> getCurrentYear() async {
+    final db = await database;
+    final result = await db.query(
+      'app_settings',
+      where: 'key = ?',
+      whereArgs: ['current_year'],
+      limit: 1,
+    );
+    if (result.isEmpty) return 2025;
+    return int.tryParse(result.first['value'] as String) ?? 2025;
+  }
+
+  Future<int> advanceYear() async {
+    final db = await database;
+    final current = await getCurrentYear();
+    final nextYear = current + 1;
+    await db.insert('app_settings', {
+      'key': 'current_year',
+      'value': nextYear.toString(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return nextYear;
+  }
+
+  /// Strict Year-End Gate: counts unfinished tournaments across ALL councils.
+  Future<int> countOngoingTournaments() async {
+    final db = await database;
+    final result = await db.rawQuery(
+      "SELECT COUNT(*) as cnt FROM tournament_editions WHERE status = 'ongoing'",
+    );
+    return Sqflite.firstIntValue(result) ?? 0;
   }
 
   // --- Council CRUD Operations ---
@@ -255,7 +341,6 @@ class DatabaseHelper {
   }) async {
     final db = await database;
     await db.transaction((txn) async {
-      // Clear this role from everyone else on the team first
       await txn.update(
         'team_players',
         {column: 0},
@@ -263,7 +348,6 @@ class DatabaseHelper {
         whereArgs: [teamId],
       );
 
-      // If it wasn't already active on this player, activate it
       if (!currentlyActive) {
         await txn.update(
           'team_players',
@@ -273,5 +357,126 @@ class DatabaseHelper {
         );
       }
     });
+  }
+
+  // --- Competitions & Tournament Editions Operations ---
+
+  Future<List<Competition>> getCompetitionsByCouncil(int councilId) async {
+    final db = await database;
+    final result = await db.query(
+      'competitions',
+      where: 'council_id = ?',
+      whereArgs: [councilId],
+      orderBy: 'name ASC',
+    );
+    return result.map((map) => Competition.fromMap(map)).toList();
+  }
+
+  /// Suggests the next season number if a competition with [name] already exists.
+  Future<int> getNextSeasonNumber(int councilId, String name) async {
+    final db = await database;
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return 1;
+
+    final compRows = await db.rawQuery(
+      'SELECT id FROM competitions WHERE council_id = ? AND LOWER(name) = LOWER(?) LIMIT 1',
+      [councilId, trimmed],
+    );
+    if (compRows.isEmpty) return 1;
+
+    final compId = compRows.first['id'] as int;
+    final maxResult = await db.rawQuery(
+      'SELECT MAX(season_number) as max_season FROM tournament_editions WHERE competition_id = ?',
+      [compId],
+    );
+    final maxSeason = Sqflite.firstIntValue(maxResult) ?? 0;
+    return maxSeason + 1;
+  }
+
+  /// Creates (or reuses) a Competition and creates a new TournamentEdition in [year].
+  Future<TournamentEdition> createTournament({
+    required int councilId,
+    required String name,
+    required int year,
+    required int seasonNumber,
+    String? imagePath,
+  }) async {
+    final db = await database;
+    final trimmedName = name.trim();
+    final now = DateTime.now();
+
+    int competitionId;
+    String resolvedName = trimmedName;
+
+    final existing = await db.rawQuery(
+      'SELECT id, name FROM competitions WHERE council_id = ? AND LOWER(name) = LOWER(?) LIMIT 1',
+      [councilId, trimmedName],
+    );
+
+    if (existing.isNotEmpty) {
+      competitionId = existing.first['id'] as int;
+      resolvedName = existing.first['name'] as String;
+    } else {
+      competitionId = await db.insert('competitions', {
+        'council_id': councilId,
+        'name': trimmedName,
+        'created_at': now.toIso8601String(),
+      });
+    }
+
+    final editionId = await db.insert('tournament_editions', {
+      'competition_id': competitionId,
+      'year': year,
+      'season_number': seasonNumber,
+      'image_path': imagePath,
+      'status': TournamentStatus.ongoing.name,
+      'winner_team_id': null,
+      'created_at': now.toIso8601String(),
+    });
+
+    return TournamentEdition(
+      id: editionId,
+      competitionId: competitionId,
+      councilId: councilId,
+      name: resolvedName,
+      year: year,
+      seasonNumber: seasonNumber,
+      imagePath: imagePath,
+      status: TournamentStatus.ongoing,
+      createdAt: now,
+    );
+  }
+
+  Future<List<TournamentEdition>> getTournamentsByCouncilAndYear(
+    int councilId,
+    int year,
+  ) async {
+    final db = await database;
+    final result = await db.rawQuery(
+      '''
+      SELECT te.*,
+             c.name AS competition_name,
+             c.council_id AS council_id,
+             t.name AS winner_team_name
+      FROM tournament_editions te
+      INNER JOIN competitions c ON te.competition_id = c.id
+      LEFT JOIN teams t ON te.winner_team_id = t.id
+      WHERE c.council_id = ? AND te.year = ?
+      ORDER BY te.created_at DESC
+    ''',
+      [councilId, year],
+    );
+
+    return result.map((map) => TournamentEdition.fromJoinedMap(map)).toList();
+  }
+
+  /// Deletes a tournament edition (will be triggered from Tournament Settings in P4-T2).
+  Future<int> deleteTournamentEdition(int editionId) async {
+    final db = await database;
+    return await db.delete(
+      'tournament_editions',
+      where: 'id = ?',
+      whereArgs: [editionId],
+    );
   }
 }

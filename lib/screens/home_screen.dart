@@ -1,13 +1,11 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-
-import '../theme/app_colors.dart';
-
 import 'package:image_picker/image_picker.dart';
 
 import '../database/database_helper.dart';
 import '../models/council.dart';
+import '../theme/app_colors.dart';
 import 'council_dashboard_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -19,20 +17,89 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   List<Council> _councils = [];
+  int _currentYear = 2025;
   bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _loadCouncils();
+    _loadData();
   }
 
-  Future<void> _loadCouncils() async {
+  Future<void> _loadData() async {
     final councils = await DatabaseHelper.instance.getAllCouncils();
+    final year = await DatabaseHelper.instance.getCurrentYear();
+    if (!mounted) return;
     setState(() {
       _councils = councils;
+      _currentYear = year;
       _isLoading = false;
     });
+  }
+
+  Future<void> _handleEndYear() async {
+    final ongoingCount = await DatabaseHelper.instance
+        .countOngoingTournaments();
+    if (!mounted) return;
+
+    // Strict Gate: block advancing if any tournament in any council is ongoing
+    if (ongoingCount > 0) {
+      await showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            'Cannot End Year $_currentYear',
+            style: const TextStyle(color: AppColors.gold),
+          ),
+          content: Text(
+            'There ${ongoingCount == 1 ? 'is 1 ongoing tournament' : 'are $ongoingCount ongoing tournaments'} across your councils.\n\nFinish (or delete) all ongoing tournaments before advancing to ${_currentYear + 1}.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          'End Year $_currentYear?',
+          style: const TextStyle(color: AppColors.gold),
+        ),
+        content: Text(
+          'This will lock $_currentYear as read-only across ALL councils and advance the app calendar to ${_currentYear + 1}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.gold),
+            child: Text('Advance to ${_currentYear + 1}'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      final newYear = await DatabaseHelper.instance.advanceYear();
+      if (!mounted) return;
+      setState(() => _currentYear = newYear);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Welcome to Year $newYear!'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   void _openCreateCouncilSheet() {
@@ -137,12 +204,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         Council(
                           name: name,
                           logoPath: pickedLogoPath,
+                          foundedYear: _currentYear,
                           createdAt: DateTime.now(),
                         ),
                       );
 
                       if (context.mounted) Navigator.pop(context);
-                      _loadCouncils();
+                      _loadData();
                     },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.gold,
@@ -166,6 +234,71 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildYearBar() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.goldBorder),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.calendar_today_outlined,
+                color: AppColors.gold,
+                size: 18,
+              ),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'ACTIVE YEAR',
+                    style: TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.0,
+                    ),
+                  ),
+                  Text(
+                    '$_currentYear',
+                    style: const TextStyle(
+                      color: AppColors.gold,
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          OutlinedButton.icon(
+            onPressed: _handleEndYear,
+            icon: const Icon(Icons.fast_forward_rounded, size: 18),
+            label: const Text(
+              'End Year',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.gold,
+              side: const BorderSide(color: AppColors.gold),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildLogo(Council council, {double size = 56}) {
     final hasFile =
         council.logoPath != null && File(council.logoPath!).existsSync();
@@ -174,8 +307,8 @@ class _HomeScreenState extends State<HomeScreen> {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: const Color(0xFF1F1F1F),
-        border: Border.all(color: const Color(0xFFD4AF37), width: 1.2),
+        color: AppColors.surfaceElevated,
+        border: Border.all(color: AppColors.gold, width: 1.2),
         borderRadius: BorderRadius.circular(12),
       ),
       clipBehavior: Clip.antiAlias,
@@ -190,7 +323,7 @@ class _HomeScreenState extends State<HomeScreen> {
           : Text(
               council.name.isNotEmpty ? council.name[0].toUpperCase() : 'C',
               style: TextStyle(
-                color: const Color(0xFFD4AF37),
+                color: AppColors.gold,
                 fontSize: size * 0.42,
                 fontWeight: FontWeight.bold,
               ),
@@ -209,69 +342,94 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : _councils.isEmpty
-          ? const Center(
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 32),
-                child: Text(
-                  'No councils yet.\nCreate a council using the button below to get started.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: Color(0xFFA1A1AA),
-                    height: 1.5,
-                  ),
-                ),
-              ),
-            )
-          : ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: _councils.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, index) {
-                final council = _councils[index];
-                return InkWell(
-                  onTap: () async {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            CouncilDashboardScreen(council: council),
-                      ),
-                    );
-                    _loadCouncils();
-                  },
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppColors.goldBorder),
-                    ),
-                    child: Row(
-                      children: [
-                        _buildLogo(council),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Text(
-                            council.name,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
+          : Column(
+              children: [
+                _buildYearBar(),
+                Expanded(
+                  child: _councils.isEmpty
+                      ? const Center(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 32),
+                            child: Text(
+                              'No councils yet.\nCreate a council using the button below to get started.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 16,
+                                color: AppColors.textMuted,
+                                height: 1.5,
+                              ),
                             ),
                           ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.all(16),
+                          itemCount: _councils.length,
+                          separatorBuilder: (_, index) =>
+                              const SizedBox(height: 12),
+                          itemBuilder: (context, index) {
+                            final council = _councils[index];
+                            return InkWell(
+                              onTap: () async {
+                                await Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => CouncilDashboardScreen(
+                                      council: council,
+                                    ),
+                                  ),
+                                );
+                                _loadData();
+                              },
+                              borderRadius: BorderRadius.circular(16),
+                              child: Container(
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surface,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: AppColors.goldBorder,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    _buildLogo(council),
+                                    const SizedBox(width: 16),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            council.name,
+                                            style: const TextStyle(
+                                              fontSize: 18,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.textPrimary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'Est. ${council.foundedYear}',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.textMuted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.chevron_right,
+                                      color: AppColors.gold,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
                         ),
-                        const Icon(
-                          Icons.chevron_right,
-                          color: Color(0xFFD4AF37),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+                ),
+              ],
             ),
       bottomNavigationBar: SafeArea(
         child: Padding(
@@ -286,7 +444,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFD4AF37),
+                backgroundColor: AppColors.gold,
                 foregroundColor: Colors.black,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
