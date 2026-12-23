@@ -1,6 +1,8 @@
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'dart:convert';
+
 import '../models/council.dart';
 import '../models/match.dart';
 import '../models/player.dart';
@@ -25,7 +27,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 7,
+      version: 8,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -77,6 +79,9 @@ class DatabaseHelper {
     }
     if (oldVersion < 7) {
       await _createMatchTables(db);
+    }
+    if (oldVersion < 8) {
+      await db.execute('ALTER TABLE matches ADD COLUMN live_state_json TEXT');
     }
   }
 
@@ -219,6 +224,7 @@ class DatabaseHelper {
         potm_player_id INTEGER,
         created_at TEXT NOT NULL,
         completed_at TEXT,
+        live_state_json TEXT,
         FOREIGN KEY (edition_id) REFERENCES tournament_editions (id) ON DELETE CASCADE,
         FOREIGN KEY (group_id) REFERENCES tournament_groups (id) ON DELETE SET NULL,
         FOREIGN KEY (team_a_id) REFERENCES teams (id) ON DELETE CASCADE,
@@ -1022,6 +1028,33 @@ class DatabaseHelper {
         }
       }
 
+      if (scoreA == null &&
+          scoreB == null &&
+          row['status'] == 'ongoing' &&
+          row['live_state_json'] != null) {
+        try {
+          final decoded = jsonDecode(
+            row['live_state_json'] as String,
+          ) as Map<String, dynamic>;
+          final liveInnings = (decoded['innings'] as List<dynamic>? ?? []);
+          for (final item in liveInnings) {
+            final inn = item as Map<String, dynamic>;
+            if ((inn['isSuperOver'] as bool? ?? false)) continue;
+            final batId = inn['battingTeamId'] as int;
+            final runs = inn['runs'] as int? ?? 0;
+            final wkts = inn['wickets'] as int? ?? 0;
+            final balls = inn['legalBalls'] as int? ?? 0;
+            final formatted =
+                '$runs-$wkts (${CricketMatch.formatBallsAsOvers(balls)})';
+            if (batId == teamAId) {
+              scoreA = formatted;
+            } else if (batId == teamBId) {
+              scoreB = formatted;
+            }
+          }
+        } catch (_) {}
+      }
+
       matches.add(
         CricketMatch.fromJoinedMap(row, teamAScore: scoreA, teamBScore: scoreB),
       );
@@ -1067,5 +1100,120 @@ class DatabaseHelper {
   Future<int> deleteMatch(int matchId) async {
     final db = await database;
     return await db.delete('matches', where: 'id = ?', whereArgs: [matchId]);
+  }
+
+  // --- Live Match Resume, Playing XI & Finalization Operations ---
+
+  Future<CricketMatch?> getMatchById(int matchId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+    SELECT m.*,
+           ta.name AS team_a_name,
+           ta.short_name AS team_a_short,
+           ta.logo_path AS team_a_logo,
+           tb.name AS team_b_name,
+           tb.short_name AS team_b_short,
+           tb.logo_path AS team_b_logo,
+           tw.name AS winner_team_name
+    FROM matches m
+    INNER JOIN teams ta ON m.team_a_id = ta.id
+    INNER JOIN teams tb ON m.team_b_id = tb.id
+    LEFT JOIN teams tw ON m.winner_team_id = tw.id
+    WHERE m.id = ?
+    LIMIT 1
+  ''',
+      [matchId],
+    );
+    if (rows.isEmpty) return null;
+    return CricketMatch.fromJoinedMap(rows.first);
+  }
+
+  Future<List<TeamPlayer>> getMatchPlayingXI(int matchId, int teamId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+    SELECT p.*, ms.team_id, ms.is_captain, ms.is_vice_captain, ms.is_wk
+    FROM players p
+    INNER JOIN match_squads ms ON p.id = ms.player_id
+    WHERE ms.match_id = ? AND ms.team_id = ? AND ms.is_playing_xi = 1
+    ORDER BY p.name ASC
+  ''',
+      [matchId, teamId],
+    );
+    return rows.map((m) => TeamPlayer.fromJoinedMap(m)).toList();
+  }
+
+  Future<void> saveMatchLiveState(int matchId, String liveStateJson) async {
+    final db = await database;
+    await db.update(
+      'matches',
+      {'live_state_json': liveStateJson},
+      where: 'id = ?',
+      whereArgs: [matchId],
+    );
+  }
+
+  Future<String?> getMatchLiveState(int matchId) async {
+    final db = await database;
+    final rows = await db.query(
+      'matches',
+      columns: ['live_state_json'],
+      where: 'id = ?',
+      whereArgs: [matchId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['live_state_json'] as String?;
+  }
+
+  /// Commits match status, innings totals, and official player stats atomically
+  /// strictly when a match ends (`completed` or `abandoned`).
+  Future<void> finalizeMatch({
+    required int matchId,
+    required MatchStatus status,
+    required String resultType,
+    int? winnerTeamId,
+    required String resultSummary,
+    required String liveStateJson,
+    required List<DbRow> inningsRows,
+    required List<DbRow> playerStatRows,
+  }) async {
+    final db = await database;
+    final completedAt = DateTime.now().toIso8601String();
+
+    await db.transaction((txn) async {
+      await txn.update(
+        'matches',
+        {
+          'status': status.name,
+          'result_type': resultType,
+          'winner_team_id': winnerTeamId,
+          'result_summary': resultSummary,
+          'live_state_json': liveStateJson,
+          'completed_at': completedAt,
+        },
+        where: 'id = ?',
+        whereArgs: [matchId],
+      );
+
+      await txn.delete(
+        'match_innings',
+        where: 'match_id = ?',
+        whereArgs: [matchId],
+      );
+      for (final row in inningsRows) {
+        await txn.insert('match_innings', row);
+      }
+
+      await txn.delete(
+        'match_player_stats',
+        where: 'match_id = ?',
+        whereArgs: [matchId],
+      );
+      for (final row in playerStatRows) {
+        await txn.insert('match_player_stats', row);
+      }
+    });
   }
 }

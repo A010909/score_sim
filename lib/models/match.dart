@@ -1,3 +1,5 @@
+typedef DbRow = Map<String, dynamic>;
+
 enum CricketFormat {
   t20,
   odi,

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'live_match_screen.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
 import '../models/match.dart';
@@ -476,11 +477,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     required String matchTitle,
     CricketMatch? existingFixture,
   }) async {
-    final result = await Navigator.push<String>(
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => MatchSetupScreen(
           tournament: _tournament,
+          councilName: widget.council.name,
           eligibleTeams: eligibleTeams,
           groupId: groupId,
           countsForPoints: countsForPoints,
@@ -490,22 +492,9 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         ),
       ),
     );
-
-    if (result != null) {
-      await _loadAll();
-      if (mounted) {
-        _tabController.animateTo(2); // Switch to MATCHES tab
-        if (result == 'started') {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Match started! Live Wheel Match Centre launches in P5-T2.',
-              ),
-              duration: Duration(seconds: 2),
-            ),
-          );
-        }
-      }
+    await _loadAll();
+    if (mounted) {
+      _tabController.animateTo(2);
     }
   }
 
@@ -530,24 +519,18 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       return;
     }
 
-    if (match.isOngoing) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${match.teamAShortName} vs ${match.teamBShortName} is live — Wheel Match Centre coming next in P5-T2!',
-          ),
-          duration: const Duration(seconds: 2),
+    if (match.id == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LiveMatchScreen(
+          matchId: match.id!,
+          tournament: _tournament,
+          councilName: widget.council.name,
         ),
-      );
-      return;
-    }
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Detailed Scorecard coming in P5-T3!'),
-        duration: Duration(seconds: 1),
       ),
     );
+    _loadAll();
   }
 
   Future<void> _confirmDeleteMatch(CricketMatch match) async {

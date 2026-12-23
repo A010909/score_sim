@@ -1,15 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_colors.dart';
 import 'wheel_engine.dart';
 import 'wheel_models.dart';
 import 'wheel_painter.dart';
-import '../theme/app_colors.dart';
 
 class CricketWheelWidget extends StatefulWidget {
   final WheelPreset preset;
   final WheelEngine engine;
   final ValueChanged<WheelSegment> onSpinComplete;
   final double size;
+  final bool enabled;
 
   const CricketWheelWidget({
     super.key,
@@ -17,6 +18,7 @@ class CricketWheelWidget extends StatefulWidget {
     required this.engine,
     required this.onSpinComplete,
     this.size = 300,
+    this.enabled = true,
   });
 
   @override
@@ -37,7 +39,7 @@ class _CricketWheelWidgetState extends State<CricketWheelWidget>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 3500),
+      duration: const Duration(milliseconds: 3000),
     );
 
     _controller.addListener(() {
@@ -63,7 +65,6 @@ class _CricketWheelWidgetState extends State<CricketWheelWidget>
   @override
   void didUpdateWidget(covariant CricketWheelWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Reset rotation cleanly when switching presets
     if (oldWidget.preset.type != widget.preset.type && !_isSpinning) {
       setState(() {
         _currentRotation = 0.0;
@@ -72,7 +73,7 @@ class _CricketWheelWidgetState extends State<CricketWheelWidget>
   }
 
   void _spin() {
-    if (_isSpinning) return;
+    if (_isSpinning || !widget.enabled) return;
 
     final result = widget.engine.spin(
       preset: widget.preset,
@@ -98,6 +99,7 @@ class _CricketWheelWidgetState extends State<CricketWheelWidget>
   @override
   Widget build(BuildContext context) {
     final slices = widget.engine.computeSlices(widget.preset);
+    final canTap = widget.enabled && !_isSpinning;
 
     return SizedBox(
       width: widget.size,
@@ -105,7 +107,6 @@ class _CricketWheelWidgetState extends State<CricketWheelWidget>
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Rotating Wheel
           Positioned(
             bottom: 0,
             child: Transform.rotate(
@@ -116,8 +117,6 @@ class _CricketWheelWidgetState extends State<CricketWheelWidget>
               ),
             ),
           ),
-
-          // Fixed 12 o'clock Pointer
           Positioned(
             top: 4,
             child: CustomPaint(
@@ -125,21 +124,22 @@ class _CricketWheelWidgetState extends State<CricketWheelWidget>
               painter: _PointerPainter(),
             ),
           ),
-
-          // Center SPIN Button
           Positioned(
             bottom: (widget.size / 2) - 30,
             child: GestureDetector(
-              onTap: _spin,
+              onTap: canTap ? _spin : null,
               child: Container(
                 width: 60,
                 height: 60,
                 decoration: BoxDecoration(
-                  color: _isSpinning
-                      ? AppColors.surfaceElevated
-                      : AppColors.background,
+                  color: canTap
+                      ? AppColors.background
+                      : AppColors.surfaceElevated,
                   shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.gold, width: 3),
+                  border: Border.all(
+                    color: canTap ? AppColors.gold : AppColors.goldBorder,
+                    width: 3,
+                  ),
                   boxShadow: const [
                     BoxShadow(
                       color: Colors.black54,
@@ -152,7 +152,7 @@ class _CricketWheelWidgetState extends State<CricketWheelWidget>
                 child: Text(
                   'SPIN',
                   style: TextStyle(
-                    color: _isSpinning ? AppColors.textMuted : AppColors.gold,
+                    color: canTap ? AppColors.gold : AppColors.textMuted,
                     fontWeight: FontWeight.bold,
                     fontSize: 13,
                     letterSpacing: 1.0,
@@ -171,7 +171,7 @@ class _PointerPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final path = Path()
-      ..moveTo(size.width / 2, size.height) // Tip pointing down into the wheel
+      ..moveTo(size.width / 2, size.height)
       ..lineTo(0, 0)
       ..lineTo(size.width, 0)
       ..close();

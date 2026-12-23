@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'live_match_screen.dart';
 import '../database/database_helper.dart';
 import '../models/match.dart';
 import '../models/player.dart';
@@ -19,6 +20,7 @@ class MatchSetupScreen extends StatefulWidget {
   final MatchStage matchStage;
   final String matchTitle;
   final CricketMatch? existingFixture;
+  final String councilName;
 
   const MatchSetupScreen({
     super.key,
@@ -29,6 +31,7 @@ class MatchSetupScreen extends StatefulWidget {
     required this.matchStage,
     required this.matchTitle,
     this.existingFixture,
+    this.councilName = '',
   });
 
   @override
@@ -505,7 +508,7 @@ class _MatchSetupScreenState extends State<MatchSetupScreen> {
 
     setState(() => _isSaving = true);
 
-    await DatabaseHelper.instance.saveMatchWithSquads(
+    final matchId = await DatabaseHelper.instance.saveMatchWithSquads(
       existingMatchId: widget.existingFixture?.id,
       editionId: widget.tournament.id!,
       groupId: widget.groupId,
@@ -527,7 +530,16 @@ class _MatchSetupScreenState extends State<MatchSetupScreen> {
     );
 
     if (mounted) {
-      Navigator.pop(context, 'started');
+      await Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LiveMatchScreen(
+            matchId: matchId,
+            tournament: widget.tournament,
+            councilName: widget.councilName,
+          ),
+        ),
+      );
     }
   }
 
