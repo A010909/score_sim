@@ -2,6 +2,7 @@ import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/council.dart';
+import '../models/match.dart';
 import '../models/player.dart';
 import '../models/team.dart';
 import '../models/tournament.dart';
@@ -24,7 +25,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 6,
+      version: 7,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -49,6 +50,7 @@ class DatabaseHelper {
     await _createAppSettingsTable(db);
     await _createTournamentTables(db);
     await _createTournamentGroupTables(db);
+    await _createMatchTables(db);
   }
 
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
@@ -72,6 +74,9 @@ class DatabaseHelper {
     }
     if (oldVersion < 6) {
       await _createTournamentGroupTables(db);
+    }
+    if (oldVersion < 7) {
+      await _createMatchTables(db);
     }
   }
 
@@ -187,6 +192,108 @@ class DatabaseHelper {
         PRIMARY KEY (group_id, team_id),
         FOREIGN KEY (group_id) REFERENCES tournament_groups (id) ON DELETE CASCADE,
         FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE
+      )
+    ''');
+  }
+
+  Future<void> _createMatchTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE matches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        edition_id INTEGER NOT NULL,
+        group_id INTEGER,
+        counts_for_points INTEGER NOT NULL DEFAULT 0,
+        match_stage TEXT NOT NULL DEFAULT 'match',
+        match_title TEXT NOT NULL,
+        format TEXT NOT NULL DEFAULT 't20',
+        overs_limit INTEGER,
+        year INTEGER NOT NULL,
+        team_a_id INTEGER NOT NULL,
+        team_b_id INTEGER NOT NULL,
+        toss_winner_id INTEGER,
+        toss_decision TEXT,
+        status TEXT NOT NULL DEFAULT 'scheduled',
+        result_type TEXT,
+        winner_team_id INTEGER,
+        result_summary TEXT,
+        potm_player_id INTEGER,
+        created_at TEXT NOT NULL,
+        completed_at TEXT,
+        FOREIGN KEY (edition_id) REFERENCES tournament_editions (id) ON DELETE CASCADE,
+        FOREIGN KEY (group_id) REFERENCES tournament_groups (id) ON DELETE SET NULL,
+        FOREIGN KEY (team_a_id) REFERENCES teams (id) ON DELETE CASCADE,
+        FOREIGN KEY (team_b_id) REFERENCES teams (id) ON DELETE CASCADE,
+        FOREIGN KEY (toss_winner_id) REFERENCES teams (id) ON DELETE SET NULL,
+        FOREIGN KEY (winner_team_id) REFERENCES teams (id) ON DELETE SET NULL,
+        FOREIGN KEY (potm_player_id) REFERENCES players (id) ON DELETE SET NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE match_squads (
+        match_id INTEGER NOT NULL,
+        team_id INTEGER NOT NULL,
+        player_id INTEGER NOT NULL,
+        is_playing_xi INTEGER NOT NULL DEFAULT 0,
+        is_captain INTEGER NOT NULL DEFAULT 0,
+        is_vice_captain INTEGER NOT NULL DEFAULT 0,
+        is_wk INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (match_id, team_id, player_id),
+        FOREIGN KEY (match_id) REFERENCES matches (id) ON DELETE CASCADE,
+        FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE,
+        FOREIGN KEY (player_id) REFERENCES players (id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE match_innings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        match_id INTEGER NOT NULL,
+        innings_number INTEGER NOT NULL,
+        batting_team_id INTEGER NOT NULL,
+        bowling_team_id INTEGER NOT NULL,
+        runs INTEGER NOT NULL DEFAULT 0,
+        wickets INTEGER NOT NULL DEFAULT 0,
+        balls_bowled INTEGER NOT NULL DEFAULT 0,
+        is_all_out INTEGER NOT NULL DEFAULT 0,
+        is_super_over INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (match_id) REFERENCES matches (id) ON DELETE CASCADE,
+        FOREIGN KEY (batting_team_id) REFERENCES teams (id) ON DELETE CASCADE,
+        FOREIGN KEY (bowling_team_id) REFERENCES teams (id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE match_player_stats (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        match_id INTEGER NOT NULL,
+        innings_number INTEGER NOT NULL DEFAULT 1,
+        player_id INTEGER NOT NULL,
+        team_id INTEGER NOT NULL,
+        opponent_team_id INTEGER NOT NULL,
+        did_bat INTEGER NOT NULL DEFAULT 0,
+        runs_scored INTEGER NOT NULL DEFAULT 0,
+        balls_faced INTEGER NOT NULL DEFAULT 0,
+        fours INTEGER NOT NULL DEFAULT 0,
+        sixes INTEGER NOT NULL DEFAULT 0,
+        is_not_out INTEGER NOT NULL DEFAULT 0,
+        dismissal_type TEXT,
+        bowler_id INTEGER,
+        fielder_id INTEGER,
+        balls_bowled INTEGER NOT NULL DEFAULT 0,
+        maidens INTEGER NOT NULL DEFAULT 0,
+        runs_conceded INTEGER NOT NULL DEFAULT 0,
+        wickets_taken INTEGER NOT NULL DEFAULT 0,
+        wides INTEGER NOT NULL DEFAULT 0,
+        no_balls INTEGER NOT NULL DEFAULT 0,
+        catches INTEGER NOT NULL DEFAULT 0,
+        stumpings INTEGER NOT NULL DEFAULT 0,
+        run_outs INTEGER NOT NULL DEFAULT 0,
+        match_rating REAL NOT NULL DEFAULT 0.0,
+        FOREIGN KEY (match_id) REFERENCES matches (id) ON DELETE CASCADE,
+        FOREIGN KEY (player_id) REFERENCES players (id) ON DELETE CASCADE,
+        FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE,
+        FOREIGN KEY (opponent_team_id) REFERENCES teams (id) ON DELETE CASCADE
       )
     ''');
   }
@@ -318,13 +425,11 @@ class DatabaseHelper {
     );
   }
 
-  /// Permanently deletes a player's global identity across all teams & councils.
   Future<int> deletePlayerPermanently(int playerId) async {
     final db = await database;
     return await db.delete('players', where: 'id = ?', whereArgs: [playerId]);
   }
 
-  /// Links an existing global player to a team. Returns false if already in squad.
   Future<bool> addPlayerToTeam(int teamId, int playerId) async {
     final db = await database;
     final existing = await db.query(
@@ -345,7 +450,6 @@ class DatabaseHelper {
     return true;
   }
 
-  /// Removes a player from a specific team only (keeps global player intact).
   Future<int> removePlayerFromTeam(int teamId, int playerId) async {
     final db = await database;
     return await db.delete(
@@ -374,7 +478,7 @@ class DatabaseHelper {
   Future<void> toggleTeamRole({
     required int teamId,
     required int playerId,
-    required String column, // 'is_captain' | 'is_vice_captain' | 'is_wk'
+    required String column,
     required bool currentlyActive,
   }) async {
     final db = await database;
@@ -597,7 +701,6 @@ class DatabaseHelper {
     });
   }
 
-  /// Removes a team from the tournament and any of its groups.
   Future<void> removeTeamFromEdition(int editionId, int teamId) async {
     final db = await database;
     await db.transaction((txn) async {
@@ -728,5 +831,241 @@ class DatabaseHelper {
       where: 'group_id = ? AND team_id = ?',
       whereArgs: [groupId, teamId],
     );
+  }
+
+  // --- Match Setup, Fixtures & Squads Operations ---
+
+  Future<int> saveMatchWithSquads({
+    int? existingMatchId,
+    required int editionId,
+    int? groupId,
+    required bool countsForPoints,
+    required MatchStage matchStage,
+    required String matchTitle,
+    required CricketFormat format,
+    int? oversLimit,
+    required int year,
+    required int teamAId,
+    required int teamBId,
+    int? tossWinnerId,
+    TossDecision? tossDecision,
+    required MatchStatus status,
+    required List<TeamPlayer> teamARoster,
+    required SelectedMatchSquad teamASquad,
+    required List<TeamPlayer> teamBRoster,
+    required SelectedMatchSquad teamBSquad,
+  }) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+
+    return await db.transaction((txn) async {
+      int matchId;
+      if (existingMatchId != null) {
+        matchId = existingMatchId;
+        await txn.update(
+          'matches',
+          {
+            'group_id': groupId,
+            'counts_for_points': countsForPoints ? 1 : 0,
+            'match_stage': matchStage.name,
+            'match_title': matchTitle,
+            'format': format.name,
+            'overs_limit': oversLimit,
+            'team_a_id': teamAId,
+            'team_b_id': teamBId,
+            'toss_winner_id': tossWinnerId,
+            'toss_decision': tossDecision?.name,
+            'status': status.name,
+          },
+          where: 'id = ?',
+          whereArgs: [matchId],
+        );
+
+        await txn.delete(
+          'match_squads',
+          where: 'match_id = ?',
+          whereArgs: [matchId],
+        );
+      } else {
+        matchId = await txn.insert('matches', {
+          'edition_id': editionId,
+          'group_id': groupId,
+          'counts_for_points': countsForPoints ? 1 : 0,
+          'match_stage': matchStage.name,
+          'match_title': matchTitle,
+          'format': format.name,
+          'overs_limit': oversLimit,
+          'year': year,
+          'team_a_id': teamAId,
+          'team_b_id': teamBId,
+          'toss_winner_id': tossWinnerId,
+          'toss_decision': tossDecision?.name,
+          'status': status.name,
+          'created_at': now,
+        });
+      }
+
+      Future<void> insertTeamSquad(
+        int teamId,
+        List<TeamPlayer> roster,
+        SelectedMatchSquad selection,
+      ) async {
+        for (final tp in roster) {
+          final pid = tp.player.id;
+          if (pid == null) continue;
+          final isXI = selection.playingXiIds.contains(pid);
+          await txn.insert('match_squads', {
+            'match_id': matchId,
+            'team_id': teamId,
+            'player_id': pid,
+            'is_playing_xi': isXI ? 1 : 0,
+            'is_captain': (isXI && selection.captainId == pid) ? 1 : 0,
+            'is_vice_captain': (isXI && selection.viceCaptainId == pid) ? 1 : 0,
+            'is_wk': (isXI && selection.wkId == pid) ? 1 : 0,
+          });
+        }
+      }
+
+      await insertTeamSquad(teamAId, teamARoster, teamASquad);
+      await insertTeamSquad(teamBId, teamBRoster, teamBSquad);
+
+      return matchId;
+    });
+  }
+
+  Future<SelectedMatchSquad> getSavedMatchSquad(int matchId, int teamId) async {
+    final db = await database;
+    final rows = await db.query(
+      'match_squads',
+      where: 'match_id = ? AND team_id = ?',
+      whereArgs: [matchId, teamId],
+    );
+
+    final xiIds = <int>{};
+    int? captainId;
+    int? vcId;
+    int? wkId;
+
+    for (final row in rows) {
+      final pid = row['player_id'] as int;
+      final isXI = (row['is_playing_xi'] as int? ?? 0) == 1;
+      if (isXI) {
+        xiIds.add(pid);
+        if ((row['is_captain'] as int? ?? 0) == 1) captainId = pid;
+        if ((row['is_vice_captain'] as int? ?? 0) == 1) vcId = pid;
+        if ((row['is_wk'] as int? ?? 0) == 1) wkId = pid;
+      }
+    }
+
+    return SelectedMatchSquad(
+      playingXiIds: xiIds,
+      captainId: captainId,
+      viceCaptainId: vcId,
+      wkId: wkId,
+    );
+  }
+
+  Future<List<CricketMatch>> getMatchesByEdition(int editionId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+      SELECT m.*,
+             ta.name AS team_a_name,
+             ta.short_name AS team_a_short,
+             ta.logo_path AS team_a_logo,
+             tb.name AS team_b_name,
+             tb.short_name AS team_b_short,
+             tb.logo_path AS team_b_logo,
+             tw.name AS winner_team_name
+      FROM matches m
+      INNER JOIN teams ta ON m.team_a_id = ta.id
+      INNER JOIN teams tb ON m.team_b_id = tb.id
+      LEFT JOIN teams tw ON m.winner_team_id = tw.id
+      WHERE m.edition_id = ?
+      ORDER BY
+        CASE m.status
+          WHEN 'ongoing' THEN 0
+          WHEN 'scheduled' THEN 1
+          ELSE 2
+        END,
+        m.created_at DESC
+    ''',
+      [editionId],
+    );
+
+    final matches = <CricketMatch>[];
+    for (final row in rows) {
+      final matchId = row['id'] as int;
+      final teamAId = row['team_a_id'] as int;
+      final teamBId = row['team_b_id'] as int;
+
+      final inningsRows = await db.query(
+        'match_innings',
+        where: 'match_id = ? AND is_super_over = 0',
+        whereArgs: [matchId],
+        orderBy: 'innings_number ASC',
+      );
+
+      String? scoreA;
+      String? scoreB;
+      for (final inn in inningsRows) {
+        final batId = inn['batting_team_id'] as int;
+        final runs = inn['runs'] as int;
+        final wickets = inn['wickets'] as int;
+        final balls = inn['balls_bowled'] as int;
+        final formatted =
+            '$runs-$wickets (${CricketMatch.formatBallsAsOvers(balls)})';
+        if (batId == teamAId) {
+          scoreA = scoreA == null ? formatted : '$scoreA & $formatted';
+        } else if (batId == teamBId) {
+          scoreB = scoreB == null ? formatted : '$scoreB & $formatted';
+        }
+      }
+
+      matches.add(
+        CricketMatch.fromJoinedMap(row, teamAScore: scoreA, teamBScore: scoreB),
+      );
+    }
+    return matches;
+  }
+
+  Future<List<CricketMatch>> getScheduledMatchesByTeam(int teamId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+      SELECT m.*,
+             ta.name AS team_a_name,
+             ta.short_name AS team_a_short,
+             ta.logo_path AS team_a_logo,
+             tb.name AS team_b_name,
+             tb.short_name AS team_b_short,
+             tb.logo_path AS team_b_logo,
+             tw.name AS winner_team_name
+      FROM matches m
+      INNER JOIN teams ta ON m.team_a_id = ta.id
+      INNER JOIN teams tb ON m.team_b_id = tb.id
+      LEFT JOIN teams tw ON m.winner_team_id = tw.id
+      WHERE (m.team_a_id = ? OR m.team_b_id = ?)
+        AND m.status = 'scheduled'
+      ORDER BY m.created_at DESC
+    ''',
+      [teamId, teamId],
+    );
+
+    return rows.map((row) => CricketMatch.fromJoinedMap(row)).toList();
+  }
+
+  Future<int> countOngoingMatchesInEdition(int editionId) async {
+    final db = await database;
+    final result = await db.rawQuery(
+      "SELECT COUNT(*) as cnt FROM matches WHERE edition_id = ? AND status = 'ongoing'",
+      [editionId],
+    );
+    return Sqflite.firstIntValue(result) ?? 0;
+  }
+
+  Future<int> deleteMatch(int matchId) async {
+    final db = await database;
+    return await db.delete('matches', where: 'id = ?', whereArgs: [matchId]);
   }
 }

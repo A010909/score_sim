@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../models/match.dart';
 import '../database/database_helper.dart';
 import '../models/player.dart';
 import '../models/team.dart';
@@ -34,6 +35,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
   late Team _team;
   int _selectedTabIndex = 0;
   List<TeamPlayer> _squad = [];
+  List<CricketMatch> _scheduledMatches = [];
 
   // Toggle states for Overview cards
   bool _winLossRecent20 = true;
@@ -49,8 +51,14 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
   Future<void> _loadSquad() async {
     if (_team.id == null) return;
     final squad = await DatabaseHelper.instance.getTeamPlayers(_team.id!);
+    final scheduled = await DatabaseHelper.instance.getScheduledMatchesByTeam(
+      _team.id!,
+    );
     if (mounted) {
-      setState(() => _squad = squad);
+      setState(() {
+        _squad = squad;
+        _scheduledMatches = scheduled;
+      });
     }
   }
 
@@ -1213,6 +1221,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
           const SizedBox(height: 20),
 
           // 4. Scheduled Matches Section
+          // 4. Scheduled Matches Section
           const Text(
             'Scheduled Matches',
             style: TextStyle(
@@ -1222,19 +1231,66 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.goldBorder),
-            ),
-            child: const Text(
-              'No scheduled matches yet.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.textMuted, fontSize: 13),
-            ),
-          ),
+          if (_scheduledMatches.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.goldBorder),
+              ),
+              child: const Text(
+                'No scheduled matches yet.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+              ),
+            )
+          else
+            ..._scheduledMatches.map((match) {
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.goldBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${match.matchTitle} • ${match.format.label}',
+                          style: const TextStyle(
+                            color: AppColors.gold,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          '${match.year}',
+                          style: const TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${match.teamAName}  vs  ${match.teamBName}',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
         ],
       ),
     );

@@ -171,11 +171,6 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 _buildNavCircle(
-                  icon: Icons.sports_cricket,
-                  label: 'Matches',
-                  onTap: () => _showComingSoon('Matches'),
-                ),
-                _buildNavCircle(
                   icon: Icons.emoji_events_outlined,
                   label: 'Tournaments',
                   onTap: () {

@@ -4,9 +4,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
 import '../models/council.dart';
+import '../models/match.dart';
 import '../models/team.dart';
 import '../models/tournament.dart';
 import '../theme/app_colors.dart';
+import 'match_setup_screen.dart';
 import 'team_detail_screen.dart';
 import 'tournament_settings_screen.dart';
 
@@ -32,6 +34,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
   int _currentYear = 2025;
   List<EditionTeam> _editionTeams = [];
   List<TournamentGroup> _groups = [];
+  List<CricketMatch> _matches = [];
   bool _isLoading = true;
 
   // Teams Tab state
@@ -69,6 +72,9 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     final groups = await DatabaseHelper.instance.getTournamentGroupsWithTeams(
       _tournament.id!,
     );
+    final matches = await DatabaseHelper.instance.getMatchesByEdition(
+      _tournament.id!,
+    );
     final refreshed = await DatabaseHelper.instance.getTournamentEditionById(
       _tournament.id!,
     );
@@ -79,6 +85,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       if (refreshed != null) _tournament = refreshed;
       _editionTeams = editionTeams;
       _groups = groups;
+      _matches = matches;
       _isLoading = false;
       if (_editionTeams.isEmpty || _isLocked) _isTeamRemoveMode = false;
     });
@@ -110,6 +117,466 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       context,
       MaterialPageRoute(builder: (_) => TeamDetailScreen(team: team)),
     ).then((_) => _loadAll());
+  }
+
+  // ===========================================================================
+  // SELECT MATCH TYPE MODAL (Points Table vs Other Matches) -> MATCH SETUP
+  // ===========================================================================
+  Future<void> _openSelectMatchTypeModal() async {
+    if (_isLocked) return;
+
+    if (_editionTeams.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Add at least 2 teams in the TEAMS tab before starting a match.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    // null = show both sections, 'points' = only Points Table, 'other' = only Other Matches
+    String? activeFilter;
+
+    await showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            final showPoints = activeFilter == null || activeFilter == 'points';
+            final showOther = activeFilter == null || activeFilter == 'other';
+
+            Widget filterCard({
+              required String title,
+              required IconData icon,
+              required bool selected,
+              required VoidCallback onTap,
+            }) {
+              return Expanded(
+                child: GestureDetector(
+                  onTap: onTap,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 16,
+                      horizontal: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? AppColors.gold.withValues(alpha: 0.18)
+                          : AppColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: selected ? AppColors.gold : AppColors.goldBorder,
+                        width: selected ? 1.6 : 1.0,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? AppColors.gold
+                                : AppColors.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: AppColors.gold),
+                          ),
+                          child: Icon(
+                            icon,
+                            size: 20,
+                            color: selected ? Colors.black : AppColors.gold,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          title,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: selected
+                                ? AppColors.gold
+                                : AppColors.textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            Widget stageRow({
+              required String label,
+              required bool isPoints,
+              required VoidCallback onTap,
+            }) {
+              return InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: isPoints
+                              ? AppColors.gold.withValues(alpha: 0.18)
+                              : AppColors.surfaceElevated,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: isPoints
+                                ? AppColors.gold
+                                : AppColors.champagne,
+                            width: 1.4,
+                          ),
+                        ),
+                        child: Icon(
+                          isPoints
+                              ? Icons.table_chart_outlined
+                              : Icons.sports_cricket_outlined,
+                          size: 14,
+                          color: isPoints
+                              ? AppColors.gold
+                              : AppColors.champagne,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          label,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const Icon(
+                        Icons.chevron_right,
+                        color: AppColors.gold,
+                        size: 18,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            return Dialog(
+              backgroundColor: AppColors.surface,
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: 32,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: const BorderSide(color: AppColors.gold, width: 1.2),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Select Match Type',
+                          style: TextStyle(
+                            color: AppColors.gold,
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(dialogContext),
+                          icon: const Icon(
+                            Icons.close,
+                            color: AppColors.textMuted,
+                          ),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Filter Cards: Points Table | Other Matches
+                    Row(
+                      children: [
+                        filterCard(
+                          title: 'Points Table',
+                          icon: Icons.leaderboard_outlined,
+                          selected: activeFilter == 'points',
+                          onTap: () => setModalState(() {
+                            activeFilter = activeFilter == 'points'
+                                ? null
+                                : 'points';
+                          }),
+                        ),
+                        const SizedBox(width: 12),
+                        filterCard(
+                          title: 'Other Matches',
+                          icon: Icons.emoji_events_outlined,
+                          selected: activeFilter == 'other',
+                          onTap: () => setModalState(() {
+                            activeFilter = activeFilter == 'other'
+                                ? null
+                                : 'other';
+                          }),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (showPoints) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Text(
+                                  'Groups (Points Table)',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: AppColors.gold,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              if (_groups.isEmpty)
+                                stageRow(
+                                  label: 'League Match',
+                                  isPoints: true,
+                                  onTap: () {
+                                    Navigator.pop(dialogContext);
+                                    _openMatchSetup(
+                                      eligibleTeams: _editionTeams
+                                          .map((e) => e.team)
+                                          .toList(),
+                                      groupId: null,
+                                      countsForPoints: true,
+                                      matchStage: MatchStage.league,
+                                      matchTitle: 'League Match',
+                                    );
+                                  },
+                                )
+                              else
+                                ..._groups.map((group) {
+                                  return stageRow(
+                                    label: group.name.toUpperCase(),
+                                    isPoints: true,
+                                    onTap: () {
+                                      if (group.teams.length < 2) {
+                                        ScaffoldMessenger.of(
+                                          this.context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Add at least 2 teams to ${group.name} in the POINTS tab first.',
+                                            ),
+                                          ),
+                                        );
+                                        return;
+                                      }
+                                      Navigator.pop(dialogContext);
+                                      _openMatchSetup(
+                                        eligibleTeams: group.teams
+                                            .map((gt) => gt.team)
+                                            .toList(),
+                                        groupId: group.id,
+                                        countsForPoints: true,
+                                        matchStage: MatchStage.group,
+                                        matchTitle:
+                                            '${group.name.toUpperCase()} Match',
+                                      );
+                                    },
+                                  );
+                                }),
+                              const SizedBox(height: 12),
+                            ],
+
+                            if (showOther) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Text(
+                                  'Match Titles / Knockouts',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: AppColors.champagne,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              ...MatchStage.otherStages.map((stage) {
+                                return stageRow(
+                                  label: stage.label,
+                                  isPoints: false,
+                                  onTap: () {
+                                    Navigator.pop(dialogContext);
+                                    _openMatchSetup(
+                                      eligibleTeams: _editionTeams
+                                          .map((e) => e.team)
+                                          .toList(),
+                                      groupId: null,
+                                      countsForPoints: false,
+                                      matchStage: stage,
+                                      matchTitle: stage.label,
+                                    );
+                                  },
+                                );
+                              }),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _openMatchSetup({
+    required List<Team> eligibleTeams,
+    int? groupId,
+    required bool countsForPoints,
+    required MatchStage matchStage,
+    required String matchTitle,
+    CricketMatch? existingFixture,
+  }) async {
+    final result = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MatchSetupScreen(
+          tournament: _tournament,
+          eligibleTeams: eligibleTeams,
+          groupId: groupId,
+          countsForPoints: countsForPoints,
+          matchStage: matchStage,
+          matchTitle: matchTitle,
+          existingFixture: existingFixture,
+        ),
+      ),
+    );
+
+    if (result != null) {
+      await _loadAll();
+      if (mounted) {
+        _tabController.animateTo(2); // Switch to MATCHES tab
+        if (result == 'started') {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Match started! Live Wheel Match Centre launches in P5-T2.',
+              ),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _onMatchCardTap(CricketMatch match) async {
+    if (match.isScheduled && !_isLocked) {
+      List<Team> eligible = _editionTeams.map((e) => e.team).toList();
+      if (match.groupId != null) {
+        final foundGroup = _groups.where((g) => g.id == match.groupId);
+        if (foundGroup.isNotEmpty && foundGroup.first.teams.length >= 2) {
+          eligible = foundGroup.first.teams.map((gt) => gt.team).toList();
+        }
+      }
+
+      await _openMatchSetup(
+        eligibleTeams: eligible,
+        groupId: match.groupId,
+        countsForPoints: match.countsForPoints,
+        matchStage: match.matchStage,
+        matchTitle: match.matchTitle,
+        existingFixture: match,
+      );
+      return;
+    }
+
+    if (match.isOngoing) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${match.teamAShortName} vs ${match.teamBShortName} is live — Wheel Match Centre coming next in P5-T2!',
+          ),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Detailed Scorecard coming in P5-T3!'),
+        duration: Duration(seconds: 1),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteMatch(CricketMatch match) async {
+    if (match.id == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Match?'),
+        content: Text(
+          'Permanently delete ${match.teamAName} vs ${match.teamBName} (${match.matchTitle})?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await DatabaseHelper.instance.deleteMatch(match.id!);
+      _loadAll();
+    }
   }
 
   // ===========================================================================
@@ -658,7 +1125,21 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     double size = 48,
     Color borderColor = AppColors.gold,
   }) {
-    final hasFile = team.logoPath != null && File(team.logoPath!).existsSync();
+    return _buildRawLogo(
+      logoPath: team.logoPath,
+      shortName: team.shortName,
+      size: size,
+      borderColor: borderColor,
+    );
+  }
+
+  Widget _buildRawLogo({
+    required String? logoPath,
+    required String shortName,
+    double size = 48,
+    Color borderColor = AppColors.gold,
+  }) {
+    final hasFile = logoPath != null && File(logoPath).existsSync();
 
     return Container(
       width: size,
@@ -672,13 +1153,13 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       alignment: Alignment.center,
       child: hasFile
           ? Image.file(
-              File(team.logoPath!),
+              File(logoPath),
               fit: BoxFit.cover,
               width: size,
               height: size,
             )
           : Text(
-              team.shortName,
+              shortName,
               style: TextStyle(
                 color: AppColors.gold,
                 fontSize: size * 0.27,
@@ -844,16 +1325,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                 children: [
                   Expanded(
                     child: ElevatedButton(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Start / Schedule Match — coming next in Phase 05!',
-                            ),
-                            duration: Duration(seconds: 1),
-                          ),
-                        );
-                      },
+                      onPressed: _openSelectMatchTypeModal,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.gold,
                         foregroundColor: Colors.black,
@@ -1094,7 +1566,6 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
 
     return Column(
       children: [
-        // Search Bar
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: TextField(
@@ -1212,7 +1683,6 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                 ),
         ),
 
-        // Bottom Split Bar (Hidden if locked)
         if (!_isLocked)
           SafeArea(
             top: false,
@@ -1281,26 +1751,310 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
   }
 
   // ===========================================================================
+  // TAB 3: MATCHES
+  // ===========================================================================
+  Widget _buildMatchCard(CricketMatch match) {
+    final statusColor = switch (match.status) {
+      MatchStatus.ongoing => AppColors.gold,
+      MatchStatus.scheduled => AppColors.champagne,
+      MatchStatus.completed => AppColors.textMuted,
+      MatchStatus.abandoned => AppColors.danger,
+    };
+
+    final footerText = switch (match.status) {
+      MatchStatus.completed ||
+      MatchStatus.abandoned => match.resultSummary ?? match.status.label,
+      MatchStatus.ongoing =>
+        match.tossSummary.isNotEmpty ? match.tossSummary : 'Match in progress',
+      MatchStatus.scheduled =>
+        _isLocked ? 'Scheduled fixture' : 'Tap to configure Playing XI & start',
+    };
+
+    return InkWell(
+      onTap: () => _onMatchCardTap(match),
+      onLongPress: () => _confirmDeleteMatch(match),
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: match.isOngoing ? AppColors.gold : AppColors.goldBorder,
+            width: match.isOngoing ? 1.4 : 1.0,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Top Meta Row
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    '${match.matchTitle}, ${match.format.label}, ${match.year}',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  match.status.label,
+                  style: TextStyle(
+                    color: statusColor,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 12),
+
+            // Team A Row
+            Row(
+              children: [
+                _buildRawLogo(
+                  logoPath: match.teamALogoPath,
+                  shortName: match.teamAShortName,
+                  size: 30,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    match.teamAName.toUpperCase(),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                Text(
+                  match.teamAScoreSummary ??
+                      (match.isScheduled ? '' : 'Yet to bat'),
+                  style: TextStyle(
+                    color: match.teamAScoreSummary != null
+                        ? AppColors.textPrimary
+                        : AppColors.textMuted,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 10),
+
+            // Team B Row
+            Row(
+              children: [
+                _buildRawLogo(
+                  logoPath: match.teamBLogoPath,
+                  shortName: match.teamBShortName,
+                  size: 30,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    match.teamBName.toUpperCase(),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                Text(
+                  match.teamBScoreSummary ??
+                      (match.isScheduled ? '' : 'Yet to bat'),
+                  style: TextStyle(
+                    color: match.teamBScoreSummary != null
+                        ? AppColors.textPrimary
+                        : AppColors.textMuted,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 10),
+
+            // Footer Result / Toss Summary
+            Text(
+              footerText,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: match.isOngoing
+                    ? AppColors.gold
+                    : AppColors.champagne.withValues(alpha: 0.85),
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMatchesTab() {
+    return Column(
+      children: [
+        Expanded(
+          child: _matches.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 32),
+                    child: Text(
+                      _isLocked ? 'No matches were played in this tournament.' : 'No matches scheduled or played yet.\nTap START MATCH below to set up a match or save a fixture.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 14,
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 20),
+                  itemCount: _matches.length,
+                  separatorBuilder: (_, index) => const SizedBox(height: 12),
+                  itemBuilder: (context, index) =>
+                      _buildMatchCard(_matches[index]),
+                ),
+        ),
+        if (!_isLocked)
+          SafeArea(
+            top: false,
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: AppColors.gold.withValues(alpha: 0.3)),
+                ),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton(
+                  onPressed: _openSelectMatchTypeModal,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.gold,
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  child: const Text(
+                    'START MATCH',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ===========================================================================
   // TAB 4: POINTS TABLE (Ungrouped OR Multi-Group)
   // ===========================================================================
+  // ===========================================================================
+  // TAB 4: POINTS TABLE (Ungrouped OR Multi-Group + Top-3 Podium)
+  // ===========================================================================
+  Color? _podiumColorForRank(int rank) => switch (rank) {
+    1 => AppColors.gold,
+    2 => AppColors.silver,
+    3 => AppColors.bronze,
+    _ => null,
+  };
+
+  Widget _buildRankBadge(int rank) {
+    final medalColor = _podiumColorForRank(rank);
+    if (medalColor == null) {
+      return SizedBox(
+        width: 24,
+        child: Text(
+          '$rank',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: AppColors.textMuted,
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      width: 24,
+      height: 26,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Icon(Icons.workspace_premium, color: medalColor, size: 26),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              '$rank',
+              style: const TextStyle(
+                color: Colors.black,
+                fontSize: 9.5,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildStandingsColumnHeaders() {
     return const Padding(
       padding: EdgeInsets.fromLTRB(14, 10, 14, 6),
       child: Row(
         children: [
+          SizedBox(
+            width: 24,
+            child: Text(
+              '#',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
           Expanded(child: SizedBox()),
-          _TableHeaderCell('M', width: 26),
-          _TableHeaderCell('W', width: 26),
-          _TableHeaderCell('L', width: 26),
-          _TableHeaderCell('N', width: 26),
-          _TableHeaderCell('P', width: 30),
-          _TableHeaderCell('NRR', width: 46),
+          _TableHeaderCell('M', width: 22),
+          _TableHeaderCell('W', width: 22),
+          _TableHeaderCell('L', width: 22),
+          _TableHeaderCell('N', width: 22),
+          _TableHeaderCell('P', width: 26),
+          _TableHeaderCell('NRR', width: 42),
         ],
       ),
     );
   }
 
   Widget _buildStandingRow({
+    required int rank,
     required Team team,
     required QualificationStatus status,
     required int matches,
@@ -1311,60 +2065,121 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     required double nrr,
     required VoidCallback? onTap,
   }) {
+    final medalColor = _podiumColorForRank(rank);
+    final isPodium = medalColor != null;
+
     final badgeColor = switch (status) {
       QualificationStatus.qualified => AppColors.gold,
       QualificationStatus.eliminated => AppColors.danger,
       QualificationStatus.none => AppColors.textPrimary,
     };
 
+    final rowContent = Row(
+      children: [
+        _buildRankBadge(rank),
+        const SizedBox(width: 8),
+        _buildTeamAvatar(
+          team,
+          size: 28,
+          borderColor: medalColor ?? AppColors.goldBorder,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: RichText(
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            text: TextSpan(
+              children: [
+                TextSpan(
+                  text: team.name.toUpperCase(),
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 12,
+                    fontWeight: isPodium ? FontWeight.bold : FontWeight.w600,
+                  ),
+                ),
+                if (status != QualificationStatus.none)
+                  TextSpan(
+                    text: status.suffix,
+                    style: TextStyle(
+                      color: badgeColor,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        _TableValueCell('$matches', width: 22),
+        _TableValueCell('$won', width: 22),
+        _TableValueCell('$lost', width: 22),
+        _TableValueCell('$noResult', width: 22),
+        _TableValueCell(
+          '$points',
+          width: 26,
+          isBold: true,
+          color: medalColor ?? AppColors.gold,
+        ),
+        _TableValueCell(nrr.toStringAsFixed(2), width: 42),
+      ],
+    );
+
+    // Top 3 Positions: Elevated Metallic Podium Card (Gold / Silver / Bronze)
+    if (isPodium) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    medalColor.withValues(alpha: 0.16),
+                    AppColors.surfaceElevated,
+                  ],
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                ),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: medalColor.withValues(alpha: 0.7),
+                  width: 1.2,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: medalColor.withValues(alpha: 0.12),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: rowContent,
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Ranks 4+: Sleek Flat Row (pixel-aligned with podium cards: 6 + 8 = 14)
     return InkWell(
       onTap: onTap,
-      child: Padding(
+      child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: [
-            _buildTeamAvatar(team, size: 30),
-            const SizedBox(width: 10),
-            Expanded(
-              child: RichText(
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                text: TextSpan(
-                  children: [
-                    TextSpan(
-                      text: team.name.toUpperCase(),
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (status != QualificationStatus.none)
-                      TextSpan(
-                        text: status.suffix,
-                        style: TextStyle(
-                          color: badgeColor,
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(
+              color: AppColors.gold.withValues(alpha: 0.08),
+              width: 0.8,
             ),
-            _TableValueCell('$matches', width: 26),
-            _TableValueCell('$won', width: 26),
-            _TableValueCell('$lost', width: 26),
-            _TableValueCell('$noResult', width: 26),
-            _TableValueCell(
-              '$points',
-              width: 30,
-              isBold: true,
-              color: AppColors.gold,
-            ),
-            _TableValueCell(nrr.toStringAsFixed(2), width: 46),
-          ],
+          ),
         ),
+        child: rowContent,
       ),
     );
   }
@@ -1419,9 +2234,10 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                         ),
                       )
                     : ListView(
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
+                        padding: const EdgeInsets.fromLTRB(10, 12, 10, 20),
                         children: [
                           Container(
+                            padding: const EdgeInsets.only(bottom: 8),
                             decoration: BoxDecoration(
                               color: AppColors.surface,
                               borderRadius: BorderRadius.circular(14),
@@ -1465,8 +2281,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                                   color: AppColors.gold.withValues(alpha: 0.2),
                                   height: 1,
                                 ),
-                                ..._editionTeams.map((et) {
+                                const SizedBox(height: 4),
+                                ..._editionTeams.asMap().entries.map((entry) {
+                                  final rank = entry.key + 1;
+                                  final et = entry.value;
                                   return _buildStandingRow(
+                                    rank: rank,
                                     team: et.team,
                                     status: et.qualificationStatus,
                                     matches: et.matches,
@@ -1499,12 +2319,13 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                         ],
                       )
               : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
+                  padding: const EdgeInsets.fromLTRB(10, 12, 10, 20),
                   itemCount: _groups.length,
                   separatorBuilder: (_, index) => const SizedBox(height: 14),
                   itemBuilder: (context, index) {
                     final group = _groups[index];
                     return Container(
+                      padding: const EdgeInsets.only(bottom: 8),
                       decoration: BoxDecoration(
                         color: AppColors.surface,
                         borderRadius: BorderRadius.circular(14),
@@ -1512,7 +2333,6 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                       ),
                       child: Column(
                         children: [
-                          // Group Header with Add Team & Remove pills (no Share)
                           Padding(
                             padding: const EdgeInsets.fromLTRB(14, 12, 12, 4),
                             child: Row(
@@ -1545,7 +2365,6 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                               ],
                             ),
                           ),
-
                           if (group.teams.isEmpty)
                             const Padding(
                               padding: EdgeInsets.symmetric(
@@ -1566,8 +2385,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                               color: AppColors.gold.withValues(alpha: 0.2),
                               height: 1,
                             ),
-                            ...group.teams.map((gt) {
+                            const SizedBox(height: 4),
+                            ...group.teams.asMap().entries.map((entry) {
+                              final rank = entry.key + 1;
+                              final gt = entry.value;
                               return _buildStandingRow(
+                                rank: rank,
                                 team: gt.team,
                                 status: gt.qualificationStatus,
                                 matches: gt.matches,
@@ -1600,8 +2423,6 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                   },
                 ),
         ),
-
-        // Bottom Pinned CREATE GROUP Button (Hidden if locked)
         if (!_isLocked)
           SafeArea(
             top: false,
@@ -1709,10 +2530,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
               children: [
                 _buildHomeTab(),
                 _buildTeamsTab(),
-                _buildPlaceholderTab(
-                  'Matches',
-                  'Match scheduling and live Wheel simulation will be wired here in Phase 05.',
-                ),
+                _buildMatchesTab(),
                 _buildPointsTab(),
                 _buildPlaceholderTab(
                   'Tournament Statistics',

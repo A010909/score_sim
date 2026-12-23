@@ -80,6 +80,31 @@ class _TournamentSettingsScreenState extends State<TournamentSettingsScreen> {
   Future<void> _openFinishTournamentDialog() async {
     if (widget.isLocked || widget.tournament.id == null) return;
 
+    final ongoingMatches = await DatabaseHelper.instance
+        .countOngoingMatchesInEdition(widget.tournament.id!);
+    if (!mounted) return;
+    if (ongoingMatches > 0) {
+      await showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text(
+            'Ongoing Match Active',
+            style: TextStyle(color: AppColors.gold),
+          ),
+          content: Text(
+            'There ${ongoingMatches == 1 ? 'is 1 ongoing match' : 'are $ongoingMatches ongoing matches'} inside this tournament. Finish or delete all live matches before completing the tournament.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     int? selectedWinnerId = widget.participatingTeams.isNotEmpty
         ? widget.participatingTeams.first.id
         : null;

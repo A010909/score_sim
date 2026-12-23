@@ -17,6 +17,10 @@ class AppColors {
     0x4DD4AF37,
   ); // 30% Gold for subtle borders
 
+  // Podium Medals (Points Table Top 3)
+  static const Color silver = Color(0xFFC0C0C0); // 2nd Place Silver
+  static const Color bronze = Color(0xFFCD7F32); // 3rd Place Bronze
+
   // Text
   static const Color textPrimary = Colors.white;
   static const Color textMuted = Color(0xFFA1A1AA);
