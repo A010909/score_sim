@@ -4,9 +4,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
+import '../engine/backup_service.dart';
 import '../models/council.dart';
 import '../theme/app_colors.dart';
 import '../widgets/award_plaque_card.dart';
+import 'app_guide_screen.dart';
 import 'council_dashboard_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -20,6 +22,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Council> _councils = [];
   int _currentYear = 2025;
   bool _isLoading = true;
+  bool _isBackupBusy = false;
 
   @override
   void initState() {
@@ -38,12 +41,241 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  void _openRulebook() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const AppGuideScreen()),
+    );
+  }
+
+  // ===========================================================================
+  // SINGLE-FILE OFFLINE BACKUP & RESTORE SHEET
+  // ===========================================================================
+  void _openBackupSheet() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.backup_outlined, color: AppColors.gold, size: 24),
+                  SizedBox(width: 10),
+                  Text(
+                    'Full Universe Backup',
+                    style: TextStyle(
+                      color: AppColors.gold,
+                      fontSize: 19,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '100% offline single-file (.scoresim) backup containing your entire database, every ball-by-ball log, ongoing live matches, ratings, Hall of Fame honors, and all custom logos, photos & banners.',
+                style: TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 12.5,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                onPressed: _isBackupBusy
+                    ? null
+                    : () {
+                        Navigator.pop(sheetCtx);
+                        _runExportBackup();
+                      },
+                icon: const Icon(Icons.upload_file_rounded),
+                label: const Text(
+                  'Export Full Backup (.scoresim)',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.gold,
+                  foregroundColor: Colors.black,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _isBackupBusy
+                    ? null
+                    : () {
+                        Navigator.pop(sheetCtx);
+                        _confirmAndImportBackup();
+                      },
+                icon: const Icon(Icons.download_for_offline_outlined),
+                label: const Text(
+                  'Import / Restore Backup (.scoresim)',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.gold,
+                  side: const BorderSide(color: AppColors.gold),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _runExportBackup() async {
+    setState(() => _isBackupBusy = true);
+    try {
+      final result = await BackupService.exportFullBackup();
+      if (!mounted) return;
+      if (result.cancelled) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Backup export cancelled.')),
+        );
+        return;
+      }
+
+      await showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text(
+            'Backup Saved Successfully',
+            style: TextStyle(color: AppColors.gold),
+          ),
+          content: Text(
+            'File: ${result.fileName}\n'
+            'Size: ${result.sizeLabel}\n\n'
+            '• Active Year: ${result.activeYear}\n'
+            '• Councils: ${result.councilsCount}\n'
+            '• Global Players: ${result.playersCount}\n'
+            '• Matches (incl. ball-by-ball): ${result.matchesCount}\n'
+            '• Embedded Logos & Photos: ${result.mediaCount}',
+            style: const TextStyle(height: 1.45),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              style: TextButton.styleFrom(foregroundColor: AppColors.gold),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Backup export failed: $e'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isBackupBusy = false);
+    }
+  }
+
+  Future<void> _confirmAndImportBackup() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text(
+          'Restore Full Backup?',
+          style: TextStyle(color: AppColors.gold),
+        ),
+        content: const Text(
+          'Importing a .scoresim backup will replace ALL current data in the app with the selected backup (councils, teams, players, matches, ball-by-ball history, ratings, awards, and images).\n\nTip: Export a backup of your current universe first if you want to keep it.',
+          style: TextStyle(height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.gold),
+            child: const Text('Choose Backup File'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    setState(() => _isBackupBusy = true);
+    try {
+      final result = await BackupService.importFullBackup();
+      if (!mounted) return;
+      if (result.cancelled) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Backup import cancelled.')),
+        );
+        return;
+      }
+
+      await _loadData();
+      if (!mounted) return;
+
+      await showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text(
+            'Universe Restored!',
+            style: TextStyle(color: AppColors.gold),
+          ),
+          content: Text(
+            'Everything has been restored cleanly:\n\n'
+            '• Active Year: ${result.activeYear}\n'
+            '• Councils: ${result.councilsCount}\n'
+            '• Teams: ${result.teamsCount}\n'
+            '• Global Players: ${result.playersCount}\n'
+            '• Matches (with ball-by-ball): ${result.matchesCount}\n'
+            '• Hall of Fame Honors: ${result.awardsCount}\n'
+            '• Logos & Photos Relinked: ${result.mediaRestoredCount}',
+            style: const TextStyle(height: 1.45),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              style: TextButton.styleFrom(foregroundColor: AppColors.gold),
+              child: const Text('Awesome'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Restore failed: $e'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isBackupBusy = false);
+    }
+  }
+
   Future<void> _handleEndYear() async {
     final ongoingCount = await DatabaseHelper.instance
         .countOngoingTournaments();
     if (!mounted) return;
 
-    // Strict Gate: block advancing if any tournament in any council is ongoing
     if (ongoingCount > 0) {
       await showDialog(
         context: context,
@@ -85,7 +317,7 @@ class _HomeScreenState extends State<HomeScreen> {
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             style: TextButton.styleFrom(foregroundColor: AppColors.gold),
-            child: Text('Hold Ceremony & Advance'),
+            child: const Text('Hold Ceremony & Advance'),
           ),
         ],
       ),
@@ -252,7 +484,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildYearBar() {
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -315,6 +547,104 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildCommandRow() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: _openRulebook,
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.goldBorder),
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.menu_book_rounded,
+                      color: AppColors.gold,
+                      size: 18,
+                    ),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Rulebook & Guide',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: InkWell(
+              onTap: _isBackupBusy ? null : _openBackupSheet,
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.goldBorder),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (_isBackupBusy)
+                      const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    else
+                      const Icon(
+                        Icons.backup_outlined,
+                        color: AppColors.gold,
+                        size: 18,
+                      ),
+                    const SizedBox(width: 8),
+                    const Flexible(
+                      child: Text(
+                        'Backup & Restore',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildLogo(Council council, {double size = 56}) {
     final hasFile =
         council.logoPath != null && File(council.logoPath!).existsSync();
@@ -361,16 +691,17 @@ class _HomeScreenState extends State<HomeScreen> {
           : Column(
               children: [
                 _buildYearBar(),
+                _buildCommandRow(),
                 Expanded(
                   child: _councils.isEmpty
                       ? const Center(
                           child: Padding(
                             padding: EdgeInsets.symmetric(horizontal: 32),
                             child: Text(
-                              'No councils yet.\nCreate a council using the button below to get started.',
+                              'No councils yet.\nCreate a council below or restore a .scoresim backup above.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                fontSize: 16,
+                                fontSize: 15.5,
                                 color: AppColors.textMuted,
                                 height: 1.5,
                               ),
@@ -378,7 +709,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         )
                       : ListView.separated(
-                          padding: const EdgeInsets.all(16),
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
                           itemCount: _councils.length,
                           separatorBuilder: (_, index) =>
                               const SizedBox(height: 12),
