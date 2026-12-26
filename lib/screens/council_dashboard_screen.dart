@@ -1,13 +1,12 @@
 import 'dart:io';
 
-import 'tournaments_screen.dart';
-
 import 'package:material_ui/material_ui.dart';
 
-import '../theme/app_colors.dart';
-import 'teams_screen.dart';
 import '../models/council.dart';
+import '../theme/app_colors.dart';
 import 'council_settings_screen.dart';
+import 'teams_screen.dart';
+import 'tournaments_screen.dart';
 
 class CouncilDashboardScreen extends StatefulWidget {
   final Council council;
@@ -47,7 +46,7 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
     if (!mounted) return;
 
     if (result == 'deleted') {
-      Navigator.pop(context); // Return to Homepage
+      Navigator.pop(context);
     } else if (result is Council) {
       setState(() => _council = result);
     }
@@ -98,11 +97,11 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
             width: 52,
             height: 52,
             decoration: BoxDecoration(
-              color: const Color(0xFF141414),
+              color: AppColors.surface,
               shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFD4AF37), width: 1.5),
+              border: Border.all(color: AppColors.gold, width: 1.5),
             ),
-            child: Icon(icon, color: const Color(0xFFD4AF37), size: 24),
+            child: Icon(icon, color: AppColors.gold, size: 24),
           ),
           const SizedBox(height: 6),
           Text(
@@ -110,7 +109,7 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
             style: const TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
-              color: Colors.white,
+              color: AppColors.textPrimary,
             ),
           ),
         ],
@@ -136,9 +135,9 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: const Color(0xFF141414),
+                color: AppColors.surface,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0x4DD4AF37)),
+                border: Border.all(color: AppColors.goldBorder),
               ),
               child: Row(
                 children: [
@@ -150,14 +149,14 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                       style: const TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
-                        color: Colors.white,
+                        color: AppColors.textPrimary,
                       ),
                     ),
                   ),
                   IconButton(
                     onPressed: _openSettings,
                     icon: const Icon(Icons.settings, size: 26),
-                    color: const Color(0xFFD4AF37),
+                    color: AppColors.gold,
                     tooltip: 'Council Settings',
                   ),
                 ],
@@ -166,9 +165,9 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
 
             const SizedBox(height: 24),
 
-            // 5 Circular Navigation Buttons
+            // 4 Circular Navigation Buttons
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 _buildNavCircle(
                   icon: Icons.emoji_events_outlined,
@@ -226,7 +225,7 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
-                        color: Colors.white,
+                        color: AppColors.textPrimary,
                       ),
                     ),
                   ],
@@ -238,7 +237,7 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFFD4AF37),
+                      color: AppColors.gold,
                     ),
                   ),
                 ),
@@ -251,15 +250,15 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
             Container(
               padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
               decoration: BoxDecoration(
-                color: const Color(0xFF141414),
+                color: AppColors.surface,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0x4DD4AF37)),
+                border: Border.all(color: AppColors.goldBorder),
               ),
               child: const Text(
                 'No Hall of Fame awards yet.\nStatic awards will appear here once awarded.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: Color(0xFFA1A1AA),
+                  color: AppColors.textMuted,
                   fontSize: 14,
                   height: 1.5,
                 ),

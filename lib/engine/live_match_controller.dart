@@ -847,6 +847,7 @@ class LiveMatchController {
   }
 
   void selectBowler(int bowlerId) {
+    if (wheelPhase != WheelPhase.delivery) return;
     _pushUndoSnapshot();
     final inn = currentInnings;
     final bowler = inn.bowlers.firstWhere((b) => b.playerId == bowlerId);
@@ -857,7 +858,9 @@ class LiveMatchController {
   }
 
   void swapStrike() {
-    if (phase != LiveMatchPhase.playing) return;
+    if (phase != LiveMatchPhase.playing || wheelPhase != WheelPhase.delivery) {
+      return;
+    }
     final inn = currentInnings;
     if (inn.strikerId == null || inn.nonStrikerId == null) return;
     _pushUndoSnapshot();
@@ -868,7 +871,9 @@ class LiveMatchController {
   }
 
   void declareInnings() {
-    if (phase != LiveMatchPhase.playing) return;
+    if (phase != LiveMatchPhase.playing || wheelPhase != WheelPhase.delivery) {
+      return;
+    }
     _pushUndoSnapshot();
     final inn = currentInnings;
     inn.isCompleted = true;

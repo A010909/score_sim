@@ -1137,11 +1137,13 @@ class DatabaseHelper {
              tb.logo_path AS team_b_logo,
              tw.name AS winner_team_name
       FROM matches m
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
       INNER JOIN teams ta ON m.team_a_id = ta.id
       INNER JOIN teams tb ON m.team_b_id = tb.id
       LEFT JOIN teams tw ON m.winner_team_id = tw.id
       WHERE (m.team_a_id = ? OR m.team_b_id = ?)
         AND m.status = 'scheduled'
+        AND te.status = 'ongoing'
       ORDER BY m.created_at DESC
     ''',
       [teamId, teamId],

@@ -1,11 +1,11 @@
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../theme/app_colors.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
+import '../theme/app_colors.dart';
 
 class CouncilSettingsScreen extends StatefulWidget {
   final Council council;
@@ -101,9 +101,9 @@ class _CouncilSettingsScreenState extends State<CouncilSettingsScreen> {
                   width: 96,
                   height: 96,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1F1F1F),
+                    color: AppColors.surfaceElevated,
                     borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: const Color(0xFFD4AF37)),
+                    border: Border.all(color: AppColors.gold),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: hasFile
@@ -111,7 +111,7 @@ class _CouncilSettingsScreenState extends State<CouncilSettingsScreen> {
                       : const Icon(
                           Icons.add_photo_alternate_outlined,
                           size: 36,
-                          color: Color(0xFFD4AF37),
+                          color: AppColors.gold,
                         ),
                 ),
               ),
@@ -126,18 +126,14 @@ class _CouncilSettingsScreenState extends State<CouncilSettingsScreen> {
             TextField(
               controller: _nameController,
               textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(
-                labelText: 'Council Name',
-                border: OutlineInputBorder(),
-                filled: true,
-              ),
+              decoration: const InputDecoration(labelText: 'Council Name'),
             ),
             const SizedBox(height: 20),
 
             ElevatedButton(
               onPressed: _saveChanges,
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFD4AF37),
+                backgroundColor: AppColors.gold,
                 foregroundColor: Colors.black,
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),

@@ -534,6 +534,10 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
     final isLive =
         ctrl.phase != LiveMatchPhase.completed &&
         ctrl.phase != LiveMatchPhase.abandoned;
+    final canEditLiveState =
+        isLive &&
+        ctrl.phase == LiveMatchPhase.playing &&
+        ctrl.wheelPhase == WheelPhase.delivery;
 
     showModalBottomSheet(
       context: context,
@@ -556,7 +560,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                 ),
               ),
               const SizedBox(height: 12),
-              if (isLive && ctrl.phase == LiveMatchPhase.playing) ...[
+              if (canEditLiveState) ...[
                 ListTile(
                   leading: const Icon(Icons.swap_horiz, color: AppColors.gold),
                   title: const Text('Swap Strike'),
@@ -590,6 +594,26 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                       _persistState();
                     },
                   ),
+              ] else if (isLive &&
+                  ctrl.phase == LiveMatchPhase.playing &&
+                  ctrl.wheelPhase != WheelPhase.delivery) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.goldBorder),
+                  ),
+                  child: const Text(
+                    'Finish the active wicket spin before swapping strike or changing bowler.',
+                    style: TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 12,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
               ],
               if (isLive) ...[
                 Divider(color: AppColors.danger.withValues(alpha: 0.3)),
@@ -1916,7 +1940,10 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
     }
 
     String checkpointScore(InningsState? inn, int ov) {
-      if (inn == null || inn.overRuns.length < ov) return '-';
+      if (inn == null) return '-';
+      final completedOvers = inn.legalBalls ~/ 6;
+      if (completedOvers < ov && !inn.isCompleted) return '-';
+      if (inn.overRuns.length < ov) return '-';
       int runsAt = 0;
       for (int i = 0; i < ov; i++) {
         runsAt += inn.overRuns[i];

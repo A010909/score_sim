@@ -1,14 +1,13 @@
 import 'dart:io';
 
-import '../theme/app_colors.dart';
-
-import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 
-import 'team_detail_screen.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
 import '../models/team.dart';
+import '../theme/app_colors.dart';
+import 'team_detail_screen.dart';
 
 class TeamsScreen extends StatefulWidget {
   final Council council;
@@ -20,9 +19,6 @@ class TeamsScreen extends StatefulWidget {
 }
 
 class _TeamsScreenState extends State<TeamsScreen> {
-  static const Color _gold = AppColors.gold;
-  static const Color _cardBlack = AppColors.surface;
-
   List<Team> _teams = [];
   bool _isLoading = true;
   bool _isRemoveMode = false;
@@ -38,6 +34,7 @@ class _TeamsScreenState extends State<TeamsScreen> {
     final teams = await DatabaseHelper.instance.getTeamsByCouncil(
       widget.council.id!,
     );
+    if (!mounted) return;
     setState(() {
       _teams = teams;
       _isLoading = false;
@@ -75,7 +72,7 @@ class _TeamsScreenState extends State<TeamsScreen> {
                     style: TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
-                      color: _gold,
+                      color: AppColors.gold,
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -96,9 +93,9 @@ class _TeamsScreenState extends State<TeamsScreen> {
                         width: 86,
                         height: 86,
                         decoration: BoxDecoration(
-                          color: const Color(0xFF1F1F1F),
+                          color: AppColors.surfaceElevated,
                           shape: BoxShape.circle,
-                          border: Border.all(color: _gold, width: 1.5),
+                          border: Border.all(color: AppColors.gold, width: 1.5),
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: pickedLogoPath != null
@@ -112,14 +109,14 @@ class _TeamsScreenState extends State<TeamsScreen> {
                                   Icon(
                                     Icons.add_photo_alternate_outlined,
                                     size: 26,
-                                    color: _gold,
+                                    color: AppColors.gold,
                                   ),
                                   SizedBox(height: 2),
                                   Text(
                                     'Logo',
                                     style: TextStyle(
                                       fontSize: 11,
-                                      color: _gold,
+                                      color: AppColors.gold,
                                     ),
                                   ),
                                 ],
@@ -179,7 +176,7 @@ class _TeamsScreenState extends State<TeamsScreen> {
                       _loadTeams();
                     },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: _gold,
+                      backgroundColor: AppColors.gold,
                       foregroundColor: Colors.black,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
@@ -215,7 +212,7 @@ class _TeamsScreenState extends State<TeamsScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
+            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
             child: const Text('Remove'),
           ),
         ],
@@ -256,10 +253,10 @@ class _TeamsScreenState extends State<TeamsScreen> {
                 width: 80,
                 height: 80,
                 decoration: BoxDecoration(
-                  color: _cardBlack,
+                  color: AppColors.surface,
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: _isRemoveMode ? Colors.redAccent : _gold,
+                    color: _isRemoveMode ? AppColors.danger : AppColors.gold,
                     width: 1.8,
                   ),
                 ),
@@ -275,7 +272,7 @@ class _TeamsScreenState extends State<TeamsScreen> {
                     : Text(
                         team.shortName,
                         style: const TextStyle(
-                          color: _gold,
+                          color: AppColors.gold,
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
                           letterSpacing: 1.0,
@@ -290,13 +287,13 @@ class _TeamsScreenState extends State<TeamsScreen> {
                     width: 24,
                     height: 24,
                     decoration: const BoxDecoration(
-                      color: Colors.redAccent,
+                      color: AppColors.danger,
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(
                       Icons.close,
                       size: 15,
-                      color: Colors.white,
+                      color: AppColors.textPrimary,
                     ),
                   ),
                 ),
@@ -309,7 +306,7 @@ class _TeamsScreenState extends State<TeamsScreen> {
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
             style: const TextStyle(
-              color: Colors.white,
+              color: AppColors.textPrimary,
               fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
@@ -338,7 +335,7 @@ class _TeamsScreenState extends State<TeamsScreen> {
                   'No teams in this council yet.\nTap Create Team below to add one.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: Color(0xFFA1A1AA),
+                    color: AppColors.textMuted,
                     fontSize: 15,
                     height: 1.5,
                   ),
@@ -362,7 +359,7 @@ class _TeamsScreenState extends State<TeamsScreen> {
         child: Container(
           decoration: BoxDecoration(
             border: Border(
-              top: BorderSide(color: _gold.withValues(alpha: 0.3)),
+              top: BorderSide(color: AppColors.gold.withValues(alpha: 0.3)),
             ),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -377,7 +374,7 @@ class _TeamsScreenState extends State<TeamsScreen> {
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: _gold,
+                    backgroundColor: AppColors.gold,
                     foregroundColor: Colors.black,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
@@ -401,9 +398,11 @@ class _TeamsScreenState extends State<TeamsScreen> {
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: _isRemoveMode ? _gold : Colors.redAccent,
+                    foregroundColor: _isRemoveMode
+                        ? AppColors.gold
+                        : AppColors.danger,
                     side: BorderSide(
-                      color: _isRemoveMode ? _gold : Colors.redAccent,
+                      color: _isRemoveMode ? AppColors.gold : AppColors.danger,
                     ),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
