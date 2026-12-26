@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'player_profile_screen.dart';
 import '../database/database_helper.dart';
 import '../engine/stats_repository.dart';
 import '../models/match.dart';
@@ -800,16 +801,19 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                           ],
                         ),
                         OutlinedButton(
-                          onPressed: () {
+                          onPressed: () async {
                             Navigator.pop(dialogContext);
-                            ScaffoldMessenger.of(this.context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  '${tp.player.name} — Career Profile unlocks in P6-T4!',
+                            if (tp.player.id == null) return;
+                            await Navigator.push(
+                              this.context,
+                              MaterialPageRoute(
+                                builder: (_) => PlayerProfileScreen(
+                                  playerId: tp.player.id!,
+                                  initialCouncilId: _team.councilId,
                                 ),
-                                duration: const Duration(seconds: 1),
                               ),
                             );
+                            _loadAllTeamData();
                           },
                           style: OutlinedButton.styleFrom(
                             foregroundColor: AppColors.gold,
@@ -1166,39 +1170,54 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                     ],
                   );
 
-                  if (isPodium) {
-                    return Container(
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            medalColor.withValues(alpha: 0.16),
-                            AppColors.surfaceElevated,
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: medalColor.withValues(alpha: 0.7),
-                          width: 1.1,
-                        ),
-                      ),
-                      child: content,
-                    );
-                  }
+                  final rowWidget = isPodium
+                      ? Container(
+                          margin: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                medalColor.withValues(alpha: 0.16),
+                                AppColors.surfaceElevated,
+                              ],
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: medalColor.withValues(alpha: 0.7),
+                              width: 1.1,
+                            ),
+                          ),
+                          child: content,
+                        )
+                      : Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 8,
+                          ),
+                          child: content,
+                        );
 
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 8,
-                    ),
-                    child: content,
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PlayerProfileScreen(
+                            playerId: p.playerId,
+                            initialCouncilId: _team.councilId,
+                          ),
+                        ),
+                      );
+                      _loadAllTeamData();
+                    },
+                    child: rowWidget,
                   );
                 }).toList(),
               ),
@@ -1929,15 +1948,18 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                     'team_stats_${_statsFormat?.name ?? 'all'}_${_statsYear ?? 'all'}',
                   ),
                   leaderboards: _teamStatsBoards,
-                  onEntryTap: (entry) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          '${entry.name} — Player Career Profile unlocks in P6-T4!',
+                  onEntryTap: (entry) async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => PlayerProfileScreen(
+                          playerId: entry.entityId,
+                          initialCouncilId: _team.councilId,
+                          initialFormat: _statsFormat,
                         ),
-                        duration: const Duration(seconds: 1),
                       ),
                     );
+                    _loadAllTeamData();
                   },
                 ),
         ),

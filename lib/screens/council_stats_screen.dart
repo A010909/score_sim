@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'player_profile_screen.dart';
 import '../database/database_helper.dart';
 import '../engine/stats_repository.dart';
 import '../models/council.dart';
@@ -108,14 +109,17 @@ class _CouncilStatsScreenState extends State<CouncilStatsScreen> {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '${entry.name} — Player Career Profile unlocks next in P6-T4!',
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlayerProfileScreen(
+          playerId: entry.entityId,
+          initialCouncilId: widget.council.id,
+          initialFormat: _selectedFormat,
         ),
-        duration: const Duration(seconds: 1),
       ),
     );
+    _loadLeaderboards();
   }
 
   Widget _buildModeButton({

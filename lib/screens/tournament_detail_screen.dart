@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'player_profile_screen.dart';
 import '../engine/stats_repository.dart';
 import '../widgets/side_scroll_stats_view.dart';
 import 'live_match_screen.dart';
@@ -2639,87 +2640,101 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
 
         // Pinned POTT Leader Card
         if (pottLeader != null)
-          Container(
-            margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  AppColors.gold.withValues(alpha: 0.20),
-                  AppColors.surface,
-                ],
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-              ),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.gold, width: 1.3),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: const BoxDecoration(
-                    color: AppColors.gold,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.workspace_premium,
-                    color: Colors.black,
-                    size: 22,
+          GestureDetector(
+            onTap: () {
+              final leaderId = pottLeader!.entityId;
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => PlayerProfileScreen(
+                    playerId: leaderId,
+                    initialCouncilId: widget.council.id,
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              ).then((_) => _loadAll());
+            },
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    AppColors.gold.withValues(alpha: 0.20),
+                    AppColors.surface,
+                  ],
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                ),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.gold, width: 1.3),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: const BoxDecoration(
+                      color: AppColors.gold,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.workspace_premium,
+                      color: Colors.black,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _tournament.isCompleted
+                              ? 'PLAYER OF THE TOURNAMENT'
+                              : 'POTT RACE LEADER',
+                          style: const TextStyle(
+                            color: AppColors.gold,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.9,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${pottLeader.name} (${pottLeader.subtitle})',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        _tournament.isCompleted
-                            ? 'PLAYER OF THE TOURNAMENT'
-                            : 'POTT RACE LEADER',
+                        pottLeader.col1,
                         style: const TextStyle(
                           color: AppColors.gold,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.9,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
                         ),
                       ),
-                      const SizedBox(height: 2),
                       Text(
-                        '${pottLeader.name} (${pottLeader.subtitle})',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        '${pottLeader.col2}M • ${pottLeader.col3} avg',
                         style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.bold,
+                          color: AppColors.textMuted,
+                          fontSize: 10,
                         ),
                       ),
                     ],
                   ),
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      pottLeader.col1,
-                      style: const TextStyle(
-                        color: AppColors.gold,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    Text(
-                      '${pottLeader.col2}M • ${pottLeader.col3} avg',
-                      style: const TextStyle(
-                        color: AppColors.textMuted,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+                ],
+              ),
             ),
           ),
 
@@ -2741,14 +2756,15 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                         _openTeamDetail(matchTeam.first.team);
                       }
                     } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            '${entry.name} — Player Career Profile unlocks in P6-T4!',
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PlayerProfileScreen(
+                            playerId: entry.entityId,
+                            initialCouncilId: widget.council.id,
                           ),
-                          duration: const Duration(seconds: 1),
                         ),
-                      );
+                      ).then((_) => _loadAll());
                     }
                   },
                 ),

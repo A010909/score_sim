@@ -1,10 +1,12 @@
 import 'dart:convert';
 
+import '../models/player.dart';
 import '../models/council.dart';
 import '../models/tournament.dart';
 import '../database/database_helper.dart';
 import '../models/match.dart';
 import 'rating_engine.dart';
+import '../wheel/wheel_selector.dart';
 
 enum StatsScope { council, tournament, team }
 
@@ -234,6 +236,392 @@ class TeamComparisonData {
   });
 
   bool get isEmpty => matchesA == 0 && matchesB == 0;
+}
+
+typedef IntSet = Set<int>;
+
+enum PlayerProfileScopeType { global, council, team, competition }
+
+class PlayerScopeOption {
+  final PlayerProfileScopeType type;
+  final int? id;
+  final String label;
+
+  const PlayerScopeOption({required this.type, this.id, required this.label});
+
+  String get key => '${type.name}_${id ?? 0}';
+}
+
+class PlayerProfileFilterOptions {
+  final List<PlayerScopeOption> scopes;
+  final List<int> years;
+  final List<String> teamsRepresented;
+  final IntSet councilIds;
+
+  const PlayerProfileFilterOptions({
+    this.scopes = const [],
+    this.years = const [],
+    this.teamsRepresented = const [],
+    this.councilIds = const {},
+  });
+}
+
+class PlayerRatingSnapshot {
+  final int councilId;
+  final String councilName;
+  final CricketFormat format;
+  final double batRating;
+  final double batPeak;
+  final double bowlRating;
+  final double bowlPeak;
+  final double arRating;
+  final double arPeak;
+
+  const PlayerRatingSnapshot({
+    required this.councilId,
+    required this.councilName,
+    required this.format,
+    this.batRating = 0.0,
+    this.batPeak = 0.0,
+    this.bowlRating = 0.0,
+    this.bowlPeak = 0.0,
+    this.arRating = 0.0,
+    this.arPeak = 0.0,
+  });
+
+  bool get hasAny => batRating > 0 || bowlRating > 0 || arRating > 0;
+}
+
+class PlayerFormMatch {
+  final int matchId;
+  final String oppShort;
+  final String formatLabel;
+  final String batSummary;
+  final String bowlSummary;
+  final double matchRating;
+  final bool isPotm;
+  final bool teamWon;
+  final TournamentEdition edition;
+  final String councilName;
+
+  const PlayerFormMatch({
+    required this.matchId,
+    required this.oppShort,
+    required this.formatLabel,
+    required this.batSummary,
+    required this.bowlSummary,
+    required this.matchRating,
+    required this.isPotm,
+    required this.teamWon,
+    required this.edition,
+    required this.councilName,
+  });
+}
+
+class PlayerSplitMetrics {
+  final String label;
+  final int matches;
+  final int batInnings;
+  final int runs;
+  final int ballsFaced;
+  final int dismissals;
+  final int wickets;
+  final int runsConceded;
+  final int ballsBowled;
+  final double totalRating;
+
+  const PlayerSplitMetrics({
+    required this.label,
+    this.matches = 0,
+    this.batInnings = 0,
+    this.runs = 0,
+    this.ballsFaced = 0,
+    this.dismissals = 0,
+    this.wickets = 0,
+    this.runsConceded = 0,
+    this.ballsBowled = 0,
+    this.totalRating = 0.0,
+  });
+
+  double get batAvg =>
+      dismissals > 0 ? runs / dismissals : (runs > 0 ? runs.toDouble() : 0.0);
+  double get batSr => ballsFaced > 0 ? (runs / ballsFaced) * 100.0 : 0.0;
+  double get bowlEco =>
+      ballsBowled > 0 ? (runsConceded * 6.0) / ballsBowled : 0.0;
+  double get avgRating => matches > 0 ? totalRating / matches : 0.0;
+}
+
+class PlayerOpponentStat {
+  final int teamId;
+  final String teamName;
+  final String teamShort;
+  final int matches;
+  final int batInnings;
+  final int runs;
+  final int ballsFaced;
+  final int dismissals;
+  final int wickets;
+  final int runsConceded;
+  final int ballsBowled;
+
+  const PlayerOpponentStat({
+    required this.teamId,
+    required this.teamName,
+    required this.teamShort,
+    required this.matches,
+    required this.batInnings,
+    required this.runs,
+    required this.ballsFaced,
+    required this.dismissals,
+    required this.wickets,
+    required this.runsConceded,
+    required this.ballsBowled,
+  });
+
+  double get batAvg =>
+      dismissals > 0 ? runs / dismissals : (runs > 0 ? runs.toDouble() : 0.0);
+  double get batSr => ballsFaced > 0 ? (runs / ballsFaced) * 100.0 : 0.0;
+  double get bowlEco =>
+      ballsBowled > 0 ? (runsConceded * 6.0) / ballsBowled : 0.0;
+}
+
+class PlayerDismissalCount {
+  final String type;
+  final String label;
+  final int count;
+  final double pct;
+
+  const PlayerDismissalCount({
+    required this.type,
+    required this.label,
+    required this.count,
+    required this.pct,
+  });
+}
+
+class PlayerInsightsData {
+  final List<String> traitTags;
+  final PlayerSplitMetrics groupStageSplit;
+  final PlayerSplitMetrics knockoutSplit;
+  final PlayerSplitMetrics winsSplit;
+  final PlayerSplitMetrics lossesSplit;
+  final PlayerOpponentStat? bestBatOpponent;
+  final PlayerOpponentStat? toughestBatOpponent;
+  final PlayerOpponentStat? bestBowlOpponent;
+  final List<PlayerOpponentStat> allOpponents;
+  final List<PlayerDismissalCount> dismissals;
+  final double boundaryRunPct;
+  final double runningRunPct;
+
+  const PlayerInsightsData({
+    this.traitTags = const [],
+    this.groupStageSplit = const PlayerSplitMetrics(label: 'Group / League'),
+    this.knockoutSplit = const PlayerSplitMetrics(label: 'Knockouts / Finals'),
+    this.winsSplit = const PlayerSplitMetrics(label: 'In Wins'),
+    this.lossesSplit = const PlayerSplitMetrics(label: 'In Losses'),
+    this.bestBatOpponent,
+    this.toughestBatOpponent,
+    this.bestBowlOpponent,
+    this.allOpponents = const [],
+    this.dismissals = const [],
+    this.boundaryRunPct = 0.0,
+    this.runningRunPct = 0.0,
+  });
+}
+
+class PlayerCareerSummary {
+  final int matches;
+  final int batInnings;
+  final int notOuts;
+  final int runs;
+  final int ballsFaced;
+  final int highScore;
+  final bool highScoreNotOut;
+  final String highScoreOpp;
+  final int thirties;
+  final int fifties;
+  final int hundreds;
+  final int fours;
+  final int sixes;
+  final int dotsFaced;
+  final int ducks;
+
+  final int bowlInnings;
+  final int ballsBowled;
+  final int maidens;
+  final int runsConceded;
+  final int wickets;
+  final int bestBowlWkts;
+  final int bestBowlRuns;
+  final String bestBowlOpp;
+  final int threeW;
+  final int fourW;
+  final int fiveW;
+  final int dotsBowled;
+  final int wides;
+  final int noBalls;
+
+  final int catches;
+  final int stumpings;
+  final int runOuts;
+  final int bestFieldMatch;
+
+  final int potmCount;
+  final int titlesWon;
+  final double avgMatchRating;
+  final double bestMatchRating;
+
+  final List<PlayerFormMatch> recentForm;
+  final PlayerInsightsData insights;
+
+  const PlayerCareerSummary({
+    this.matches = 0,
+    this.batInnings = 0,
+    this.notOuts = 0,
+    this.runs = 0,
+    this.ballsFaced = 0,
+    this.highScore = -1,
+    this.highScoreNotOut = false,
+    this.highScoreOpp = '',
+    this.thirties = 0,
+    this.fifties = 0,
+    this.hundreds = 0,
+    this.fours = 0,
+    this.sixes = 0,
+    this.dotsFaced = 0,
+    this.ducks = 0,
+    this.bowlInnings = 0,
+    this.ballsBowled = 0,
+    this.maidens = 0,
+    this.runsConceded = 0,
+    this.wickets = 0,
+    this.bestBowlWkts = -1,
+    this.bestBowlRuns = 0,
+    this.bestBowlOpp = '',
+    this.threeW = 0,
+    this.fourW = 0,
+    this.fiveW = 0,
+    this.dotsBowled = 0,
+    this.wides = 0,
+    this.noBalls = 0,
+    this.catches = 0,
+    this.stumpings = 0,
+    this.runOuts = 0,
+    this.bestFieldMatch = 0,
+    this.potmCount = 0,
+    this.titlesWon = 0,
+    this.avgMatchRating = 0.0,
+    this.bestMatchRating = 0.0,
+    this.recentForm = const [],
+    this.insights = const PlayerInsightsData(),
+  });
+
+  int get dismissals => batInnings - notOuts;
+  double get batAvg =>
+      dismissals > 0 ? runs / dismissals : (runs > 0 ? runs.toDouble() : 0.0);
+  double get batSr => ballsFaced > 0 ? (runs / ballsFaced) * 100.0 : 0.0;
+  int get boundaryRuns => (fours * 4) + (sixes * 6);
+  double get boundaryPct => runs > 0 ? (boundaryRuns / runs) * 100.0 : 0.0;
+  double get dotFacedPct =>
+      ballsFaced > 0 ? (dotsFaced / ballsFaced) * 100.0 : 0.0;
+  String get highScoreText =>
+      highScore < 0 ? '-' : '$highScore${highScoreNotOut ? '*' : ''}';
+
+  String get oversText => '${ballsBowled ~/ 6}.${ballsBowled % 6}';
+  double get bowlAvg => wickets > 0 ? runsConceded / wickets : 0.0;
+  double get bowlEco =>
+      ballsBowled > 0 ? (runsConceded * 6.0) / ballsBowled : 0.0;
+  double get bowlSr => wickets > 0 ? ballsBowled / wickets : 0.0;
+  double get dotBowledPct =>
+      ballsBowled > 0 ? (dotsBowled / ballsBowled) * 100.0 : 0.0;
+  String get bestBowlText =>
+      bestBowlWkts < 0 ? '-' : '$bestBowlWkts/$bestBowlRuns';
+
+  int get totalDismissals => catches + stumpings + runOuts;
+}
+
+class PlayerPickerItem {
+  final int playerId;
+  final String name;
+  final PlayerRole role;
+  final BatterRole battingStyle;
+  final int jerseyNumber;
+  final String? photoPath;
+  final String teamSummary;
+  final IntSet councilIds;
+
+  const PlayerPickerItem({
+    required this.playerId,
+    required this.name,
+    required this.role,
+    required this.battingStyle,
+    required this.jerseyNumber,
+    this.photoPath,
+    required this.teamSummary,
+    required this.councilIds,
+  });
+}
+
+class _SplitAcc {
+  final String label;
+  final IntSet matchIds = {};
+  int batInnings = 0;
+  int runs = 0;
+  int ballsFaced = 0;
+  int dismissals = 0;
+  int wickets = 0;
+  int runsConceded = 0;
+  int ballsBowled = 0;
+  double totalRating = 0.0;
+
+  _SplitAcc(this.label);
+
+  PlayerSplitMetrics build() => PlayerSplitMetrics(
+    label: label,
+    matches: matchIds.length,
+    batInnings: batInnings,
+    runs: runs,
+    ballsFaced: ballsFaced,
+    dismissals: dismissals,
+    wickets: wickets,
+    runsConceded: runsConceded,
+    ballsBowled: ballsBowled,
+    totalRating: totalRating,
+  );
+}
+
+class _OppAcc {
+  final int teamId;
+  final String teamName;
+  final String teamShort;
+  final IntSet matchIds = {};
+  int batInnings = 0;
+  int runs = 0;
+  int ballsFaced = 0;
+  int dismissals = 0;
+  int wickets = 0;
+  int runsConceded = 0;
+  int ballsBowled = 0;
+
+  _OppAcc({
+    required this.teamId,
+    required this.teamName,
+    required this.teamShort,
+  });
+
+  PlayerOpponentStat build() => PlayerOpponentStat(
+    teamId: teamId,
+    teamName: teamName,
+    teamShort: teamShort,
+    matches: matchIds.length,
+    batInnings: batInnings,
+    runs: runs,
+    ballsFaced: ballsFaced,
+    dismissals: dismissals,
+    wickets: wickets,
+    runsConceded: runsConceded,
+    ballsBowled: ballsBowled,
+  );
 }
 
 class _PlayerAgg {
@@ -3240,5 +3628,738 @@ class StatsRepository {
       mostWktsPlayerB: b['mostWktsPlayer'] as String,
       mostWktsB: b['mostWkts'] as int,
     );
+  }
+
+  // ===========================================================================
+  // GLOBAL PLAYER CAREER PROFILE, INSIGHTS & COMPARE QUERIES (P6-T4)
+  // ===========================================================================
+
+  static Future<PlayerProfileFilterOptions> loadPlayerFilterOptions(
+    int playerId,
+  ) async {
+    final db = await DatabaseHelper.instance.database;
+
+    final scopes = <PlayerScopeOption>[
+      const PlayerScopeOption(
+        type: PlayerProfileScopeType.global,
+        id: null,
+        label: 'Global Career',
+      ),
+    ];
+
+    final IntSet councilIds = {};
+    final Set<String> teamNames = {};
+
+    // Current squad teams + historical teams played for
+    final teamRows = await db.rawQuery(
+      '''
+    SELECT DISTINCT t.id, t.name, t.short_name, t.council_id, c.name AS council_name
+    FROM teams t
+    INNER JOIN councils c ON t.council_id = c.id
+    WHERE t.id IN (
+      SELECT team_id FROM team_players WHERE player_id = ?
+      UNION
+      SELECT mps.team_id
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      WHERE mps.player_id = ? AND m.status IN ('completed', 'abandoned')
+    )
+    ORDER BY c.name ASC, t.name ASC
+  ''',
+      [playerId, playerId],
+    );
+
+    final Map<int, String> councilMap = {};
+    final Map<int, String> teamMap = {};
+    for (final r in teamRows) {
+      final cid = (r['council_id'] as num).toInt();
+      final cname = (r['council_name'] as String?) ?? '';
+      final tid = (r['id'] as num).toInt();
+      final tname = (r['name'] as String?) ?? '';
+      final tshort = (r['short_name'] as String?) ?? '';
+      councilIds.add(cid);
+      councilMap[cid] = cname;
+      teamMap[tid] = tname;
+      teamNames.add(tshort.isNotEmpty ? '$tname ($tshort)' : tname);
+    }
+
+    for (final e in councilMap.entries) {
+      scopes.add(
+        PlayerScopeOption(
+          type: PlayerProfileScopeType.council,
+          id: e.key,
+          label: 'Council: ${e.value}',
+        ),
+      );
+    }
+    for (final e in teamMap.entries) {
+      scopes.add(
+        PlayerScopeOption(
+          type: PlayerProfileScopeType.team,
+          id: e.key,
+          label: 'Team: ${e.value}',
+        ),
+      );
+    }
+
+    // Competitions played in
+    final compRows = await db.rawQuery(
+      '''
+    SELECT DISTINCT comp.id, comp.name
+    FROM match_player_stats mps
+    INNER JOIN matches m ON mps.match_id = m.id
+    INNER JOIN tournament_editions te ON m.edition_id = te.id
+    INNER JOIN competitions comp ON te.competition_id = comp.id
+    WHERE mps.player_id = ?
+      AND m.status IN ('completed', 'abandoned')
+    ORDER BY comp.name ASC
+  ''',
+      [playerId],
+    );
+    for (final r in compRows) {
+      scopes.add(
+        PlayerScopeOption(
+          type: PlayerProfileScopeType.competition,
+          id: (r['id'] as num).toInt(),
+          label: 'Comp: ${(r['name'] as String?) ?? ''}',
+        ),
+      );
+    }
+
+    // Distinct years played
+    final yearRows = await db.rawQuery(
+      '''
+    SELECT DISTINCT m.year
+    FROM match_player_stats mps
+    INNER JOIN matches m ON mps.match_id = m.id
+    WHERE mps.player_id = ?
+      AND m.status IN ('completed', 'abandoned')
+    ORDER BY m.year DESC
+  ''',
+      [playerId],
+    );
+    final years = yearRows.map((r) => (r['year'] as num).toInt()).toList();
+
+    return PlayerProfileFilterOptions(
+      scopes: scopes,
+      years: years,
+      teamsRepresented: teamNames.toList(),
+      councilIds: councilIds,
+    );
+  }
+
+  static Future<List<PlayerRatingSnapshot>> loadPlayerRatingSnapshots(
+    int playerId,
+  ) async {
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.rawQuery(
+      '''
+    SELECT cr.council_id, c.name AS council_name, cr.format, cr.category,
+           cr.rating, cr.peak_rating
+    FROM council_ratings cr
+    INNER JOIN councils c ON cr.council_id = c.id
+    WHERE cr.entity_id = ?
+      AND cr.category IN ('batting', 'bowling', 'all_rounder')
+    ORDER BY c.name ASC, cr.format ASC
+  ''',
+      [playerId],
+    );
+
+    final Map<String, DbRow> grouped = {};
+    for (final r in rows) {
+      final cid = (r['council_id'] as num).toInt();
+      final fmtStr = (r['format'] as String?) ?? 't20';
+      final key = '${cid}_$fmtStr';
+      final g = grouped.putIfAbsent(
+        key,
+        () => <String, dynamic>{
+          'councilId': cid,
+          'councilName': (r['council_name'] as String?) ?? '',
+          'format': CricketFormat.fromString(fmtStr),
+          'bat': 0.0,
+          'batPeak': 0.0,
+          'bowl': 0.0,
+          'bowlPeak': 0.0,
+          'ar': 0.0,
+          'arPeak': 0.0,
+        },
+      );
+
+      final cat = (r['category'] as String?) ?? '';
+      final rating = (r['rating'] as num?)?.toDouble() ?? 0.0;
+      final peak = (r['peak_rating'] as num?)?.toDouble() ?? 0.0;
+      if (cat == 'batting') {
+        g['bat'] = rating;
+        g['batPeak'] = peak;
+      } else if (cat == 'bowling') {
+        g['bowl'] = rating;
+        g['bowlPeak'] = peak;
+      } else if (cat == 'all_rounder') {
+        g['ar'] = rating;
+        g['arPeak'] = peak;
+      }
+    }
+
+    return grouped.values.map((g) {
+      return PlayerRatingSnapshot(
+        councilId: g['councilId'] as int,
+        councilName: g['councilName'] as String,
+        format: g['format'] as CricketFormat,
+        batRating: g['bat'] as double,
+        batPeak: g['batPeak'] as double,
+        bowlRating: g['bowl'] as double,
+        bowlPeak: g['bowlPeak'] as double,
+        arRating: g['ar'] as double,
+        arPeak: g['arPeak'] as double,
+      );
+    }).toList();
+  }
+
+  static Future<PlayerCareerSummary> loadPlayerCareer({
+    required int playerId,
+    required PlayerScopeOption scope,
+    CricketFormat? format,
+    int? year,
+    StatsStageFilter stageFilter = StatsStageFilter.all,
+  }) async {
+    final db = await DatabaseHelper.instance.database;
+
+    final whereParts = <String>[
+      'mps.player_id = ?',
+      "m.status IN ('completed', 'abandoned')",
+    ];
+    final args = <Object?>[playerId];
+
+    switch (scope.type) {
+      case PlayerProfileScopeType.council:
+        if (scope.id != null) {
+          whereParts.add('comp.council_id = ?');
+          args.add(scope.id);
+        }
+        break;
+      case PlayerProfileScopeType.team:
+        if (scope.id != null) {
+          whereParts.add('mps.team_id = ?');
+          args.add(scope.id);
+        }
+        break;
+      case PlayerProfileScopeType.competition:
+        if (scope.id != null) {
+          whereParts.add('te.competition_id = ?');
+          args.add(scope.id);
+        }
+        break;
+      case PlayerProfileScopeType.global:
+        break;
+    }
+
+    if (format != null) {
+      whereParts.add('m.format = ?');
+      args.add(format.name);
+    }
+    if (year != null) {
+      whereParts.add('m.year = ?');
+      args.add(year);
+    }
+
+    final stageSql = _buildStageWhereClause(stageFilter);
+
+    final rows = await db.rawQuery('''
+    SELECT mps.*,
+           m.format AS match_format,
+           m.match_stage,
+           m.status AS match_status,
+           m.winner_team_id,
+           m.potm_player_id,
+           m.edition_id,
+           ot.name AS opp_name,
+           ot.short_name AS opp_short,
+           te.competition_id AS ed_comp_id,
+           te.year AS ed_year,
+           te.season_number AS ed_season,
+           te.image_path AS ed_image,
+           te.status AS ed_status,
+           te.winner_team_id AS ed_winner_id,
+           te.created_at AS ed_created_at,
+           comp.name AS comp_name,
+           comp.council_id AS council_id,
+           c.name AS council_name
+    FROM match_player_stats mps
+    INNER JOIN matches m ON mps.match_id = m.id
+    INNER JOIN tournament_editions te ON m.edition_id = te.id
+    INNER JOIN competitions comp ON te.competition_id = comp.id
+    INNER JOIN councils c ON comp.council_id = c.id
+    INNER JOIN teams ot ON mps.opponent_team_id = ot.id
+    WHERE ${whereParts.join(' AND ')}$stageSql
+    ORDER BY COALESCE(m.completed_at, m.created_at) DESC, m.id DESC
+  ''', args);
+
+    if (rows.isEmpty) return const PlayerCareerSummary();
+
+    final IntSet matchIds = {};
+    final IntSet wonEditionIds = {};
+
+    int batInnings = 0;
+    int notOuts = 0;
+    int runs = 0;
+    int ballsFaced = 0;
+    int highScore = -1;
+    bool highScoreNotOut = false;
+    int highScoreBalls = 0;
+    String highScoreOpp = '';
+    int thirties = 0;
+    int fifties = 0;
+    int hundreds = 0;
+    int fours = 0;
+    int sixes = 0;
+    int dotsFaced = 0;
+    int ducks = 0;
+
+    int bowlInnings = 0;
+    int ballsBowled = 0;
+    int maidens = 0;
+    int runsConceded = 0;
+    int wickets = 0;
+    int bestBowlWkts = -1;
+    int bestBowlRuns = 9999;
+    String bestBowlOpp = '';
+    int threeW = 0;
+    int fourW = 0;
+    int fiveW = 0;
+    int dotsBowled = 0;
+    int wides = 0;
+    int noBalls = 0;
+
+    int catches = 0;
+    int stumpings = 0;
+    int runOuts = 0;
+    int bestFieldMatch = 0;
+
+    int potmCount = 0;
+    double totalRating = 0.0;
+    double bestMatchRating = -999.0;
+
+    final groupSplit = _SplitAcc('Group / League');
+    final knockoutSplit = _SplitAcc('Knockouts / Finals');
+    final winsSplit = _SplitAcc('In Wins');
+    final lossesSplit = _SplitAcc('In Losses');
+
+    final Map<int, _OppAcc> byOpponent = {};
+    final Map<String, int> dismissalCounts = {};
+    final List<PlayerFormMatch> recentForm = [];
+
+    for (final r in rows) {
+      final matchId = (r['match_id'] as num).toInt();
+      final teamId = (r['team_id'] as num).toInt();
+      final oppId = (r['opponent_team_id'] as num).toInt();
+      final oppName = (r['opp_name'] as String?) ?? '';
+      final oppShort = (r['opp_short'] as String?) ?? '';
+      final matchStatus = (r['match_status'] as String?) ?? '';
+      final winnerId = (r['winner_team_id'] as num?)?.toInt();
+      final potmId = (r['potm_player_id'] as num?)?.toInt();
+      final stage = MatchStage.fromString(
+        (r['match_stage'] as String?) ?? 'match',
+      );
+      final fmt = CricketFormat.fromString(
+        (r['match_format'] as String?) ?? 't20',
+      );
+
+      final isNewMatch = matchIds.add(matchId);
+
+      // Tournament titles won
+      final edStatus = (r['ed_status'] as String?) ?? '';
+      final edWinnerId = (r['ed_winner_id'] as num?)?.toInt();
+      if (edStatus == 'completed' &&
+          edWinnerId != null &&
+          edWinnerId == teamId) {
+        wonEditionIds.add((r['edition_id'] as num).toInt());
+      }
+
+      final didBat = ((r['did_bat'] as num?)?.toInt() ?? 0) == 1;
+      final rRuns = (r['runs_scored'] as num?)?.toInt() ?? 0;
+      final rBallsF = (r['balls_faced'] as num?)?.toInt() ?? 0;
+      final rFours = (r['fours'] as num?)?.toInt() ?? 0;
+      final rSixes = (r['sixes'] as num?)?.toInt() ?? 0;
+      final isNotOut = ((r['is_not_out'] as num?)?.toInt() ?? 0) == 1;
+      final disType = r['dismissal_type'] as String?;
+      final rDotsF = (r['dot_balls_faced'] as num?)?.toInt() ?? 0;
+
+      final rBallsB = (r['balls_bowled'] as num?)?.toInt() ?? 0;
+      final rMdns = (r['maidens'] as num?)?.toInt() ?? 0;
+      final rRunsC = (r['runs_conceded'] as num?)?.toInt() ?? 0;
+      final rWkts = (r['wickets_taken'] as num?)?.toInt() ?? 0;
+      final rDotsB = (r['dot_balls_bowled'] as num?)?.toInt() ?? 0;
+      final rWides = (r['wides'] as num?)?.toInt() ?? 0;
+      final rNoBalls = (r['no_balls'] as num?)?.toInt() ?? 0;
+
+      final rCt = (r['catches'] as num?)?.toInt() ?? 0;
+      final rSt = (r['stumpings'] as num?)?.toInt() ?? 0;
+      final rRo = (r['run_outs'] as num?)?.toInt() ?? 0;
+      final mRating = (r['match_rating'] as num?)?.toDouble() ?? 0.0;
+
+      if (didBat) {
+        batInnings++;
+        if (isNotOut) {
+          notOuts++;
+        } else {
+          final key = (disType == null || disType.isEmpty) ? 'out' : disType;
+          dismissalCounts[key] = (dismissalCounts[key] ?? 0) + 1;
+        }
+        runs += rRuns;
+        ballsFaced += rBallsF;
+        fours += rFours;
+        sixes += rSixes;
+        dotsFaced += rDotsF;
+
+        if (rRuns >= 30) thirties++;
+        if (rRuns >= 50 && rRuns < 100) fifties++;
+        if (rRuns >= 100) hundreds++;
+        if (rRuns == 0 && !isNotOut) ducks++;
+
+        final betterHs =
+            rRuns > highScore ||
+            (rRuns == highScore && isNotOut && !highScoreNotOut) ||
+            (rRuns == highScore &&
+                isNotOut == highScoreNotOut &&
+                rBallsF < highScoreBalls);
+        if (betterHs) {
+          highScore = rRuns;
+          highScoreNotOut = isNotOut;
+          highScoreBalls = rBallsF;
+          highScoreOpp = oppShort;
+        }
+      }
+
+      if (rBallsB > 0) {
+        bowlInnings++;
+        ballsBowled += rBallsB;
+        maidens += rMdns;
+        runsConceded += rRunsC;
+        wickets += rWkts;
+        dotsBowled += rDotsB;
+        wides += rWides;
+        noBalls += rNoBalls;
+
+        if (rWkts >= 3) threeW++;
+        if (rWkts >= 4) fourW++;
+        if (rWkts >= 5) fiveW++;
+
+        if (rWkts > bestBowlWkts ||
+            (rWkts == bestBowlWkts && rRunsC < bestBowlRuns)) {
+          bestBowlWkts = rWkts;
+          bestBowlRuns = rRunsC;
+          bestBowlOpp = oppShort;
+        }
+      }
+
+      catches += rCt;
+      stumpings += rSt;
+      runOuts += rRo;
+      final fieldDis = rCt + rSt + rRo;
+      if (fieldDis > bestFieldMatch) bestFieldMatch = fieldDis;
+
+      final isPotm = isNewMatch && potmId != null && potmId == playerId;
+      if (isPotm) potmCount++;
+      if (isNewMatch) {
+        totalRating += mRating;
+        if (mRating > bestMatchRating) bestMatchRating = mRating;
+      }
+
+      // Accumulate Splits (Group vs Knockouts, Wins vs Losses)
+      void addToSplit(_SplitAcc acc) {
+        final added = acc.matchIds.add(matchId);
+        if (added) acc.totalRating += mRating;
+        if (didBat) {
+          acc.batInnings++;
+          acc.runs += rRuns;
+          acc.ballsFaced += rBallsF;
+          if (!isNotOut) acc.dismissals++;
+        }
+        if (rBallsB > 0) {
+          acc.wickets += rWkts;
+          acc.runsConceded += rRunsC;
+          acc.ballsBowled += rBallsB;
+        }
+      }
+
+      if (stage.isKnockout) {
+        addToSplit(knockoutSplit);
+      } else {
+        addToSplit(groupSplit);
+      }
+
+      final teamWon = matchStatus == 'completed' && winnerId == teamId;
+      final teamLost =
+          matchStatus == 'completed' && winnerId != null && winnerId != teamId;
+      if (teamWon) addToSplit(winsSplit);
+      if (teamLost) addToSplit(lossesSplit);
+
+      // Accumulate Opponent Breakdown
+      final oppAcc = byOpponent.putIfAbsent(
+        oppId,
+        () => _OppAcc(teamId: oppId, teamName: oppName, teamShort: oppShort),
+      );
+      oppAcc.matchIds.add(matchId);
+      if (didBat) {
+        oppAcc.batInnings++;
+        oppAcc.runs += rRuns;
+        oppAcc.ballsFaced += rBallsF;
+        if (!isNotOut) oppAcc.dismissals++;
+      }
+      if (rBallsB > 0) {
+        oppAcc.wickets += rWkts;
+        oppAcc.runsConceded += rRunsC;
+        oppAcc.ballsBowled += rBallsB;
+      }
+
+      // Capture Last 5 Matches Form Strip (query is already newest-first)
+      if (isNewMatch && recentForm.length < 5) {
+        final edition = TournamentEdition(
+          id: (r['edition_id'] as num).toInt(),
+          competitionId: (r['ed_comp_id'] as num).toInt(),
+          councilId: (r['council_id'] as num).toInt(),
+          name: (r['comp_name'] as String?) ?? '',
+          year: (r['ed_year'] as num).toInt(),
+          seasonNumber: (r['ed_season'] as num).toInt(),
+          imagePath: r['ed_image'] as String?,
+          status: TournamentStatus.fromString(edStatus),
+          winnerTeamId: edWinnerId,
+          createdAt: DateTime.parse(r['ed_created_at'] as String),
+        );
+
+        recentForm.add(
+          PlayerFormMatch(
+            matchId: matchId,
+            oppShort: oppShort,
+            formatLabel: fmt.label,
+            batSummary: didBat ? '$rRuns${isNotOut ? '*' : ''}($rBallsF)' : '-',
+            bowlSummary: rBallsB > 0 ? '$rWkts/$rRunsC' : '-',
+            matchRating: mRating,
+            isPotm: isPotm,
+            teamWon: teamWon,
+            edition: edition,
+            councilName: (r['council_name'] as String?) ?? '',
+          ),
+        );
+      }
+    }
+
+    final totalMatches = matchIds.length;
+    final avgRating = totalMatches > 0 ? totalRating / totalMatches : 0.0;
+    final gSplit = groupSplit.build();
+    final koSplit = knockoutSplit.build();
+    final wSplit = winsSplit.build();
+    final lSplit = lossesSplit.build();
+
+    // Build Opponent Insights
+    final oppStats = byOpponent.values.map((o) => o.build()).toList()
+      ..sort((a, b) => b.matches.compareTo(a.matches));
+
+    final batOpps = oppStats.where((o) => o.batInnings > 0).toList();
+    PlayerOpponentStat? bestBatOpp;
+    PlayerOpponentStat? toughestBatOpp;
+    if (batOpps.isNotEmpty) {
+      final sortedBest = List<PlayerOpponentStat>.from(batOpps)
+        ..sort((a, b) {
+          final c = b.runs.compareTo(a.runs);
+          return c != 0 ? c : b.batAvg.compareTo(a.batAvg);
+        });
+      bestBatOpp = sortedBest.first;
+
+      if (batOpps.length >= 2) {
+        final sortedTough = List<PlayerOpponentStat>.from(batOpps)
+          ..sort((a, b) {
+            final c = a.batAvg.compareTo(b.batAvg);
+            return c != 0 ? c : a.batSr.compareTo(b.batSr);
+          });
+        if (sortedTough.first.teamId != bestBatOpp.teamId) {
+          toughestBatOpp = sortedTough.first;
+        }
+      }
+    }
+
+    final bowlOpps = oppStats.where((o) => o.wickets > 0).toList();
+    PlayerOpponentStat? favBowlOpp;
+    if (bowlOpps.isNotEmpty) {
+      bowlOpps.sort((a, b) {
+        final c = b.wickets.compareTo(a.wickets);
+        return c != 0 ? c : a.bowlEco.compareTo(b.bowlEco);
+      });
+      favBowlOpp = bowlOpps.first;
+    }
+
+    // Build Dismissal Breakdown
+    final totalOuts = dismissalCounts.values.fold<int>(0, (s, v) => s + v);
+    String disLabel(String raw) => switch (raw) {
+      'bowled' => 'Bowled',
+      'caught' => 'Caught',
+      'lbw' => 'LBW',
+      'stumped' => 'Stumped',
+      'run_out' => 'Run Out',
+      _ => 'Other',
+    };
+    final dismissalsList = dismissalCounts.entries.map((e) {
+      return PlayerDismissalCount(
+        type: e.key,
+        label: disLabel(e.key),
+        count: e.value,
+        pct: totalOuts > 0 ? (e.value / totalOuts) * 100.0 : 0.0,
+      );
+    }).toList()..sort((a, b) => b.count.compareTo(a.count));
+
+    // Auto-generated realistic Trait Tags
+    final traits = <String>[];
+    final batDismissals = batInnings - notOuts;
+    final batAvg = batDismissals > 0
+        ? runs / batDismissals
+        : (runs > 0 ? runs.toDouble() : 0.0);
+    final batSr = ballsFaced > 0 ? (runs / ballsFaced) * 100.0 : 0.0;
+    final bowlEco = ballsBowled > 0 ? (runsConceded * 6.0) / ballsBowled : 0.0;
+    final bowlSr = wickets > 0 ? ballsBowled / wickets : 999.0;
+
+    if (koSplit.matches >= 1 &&
+        koSplit.avgRating > gSplit.avgRating + 5.0 &&
+        koSplit.avgRating >= 25.0) {
+      traits.add('Big-Match Performer');
+    }
+    if (wSplit.matches >= 2 && wSplit.avgRating >= 35.0) {
+      traits.add('Match Winner');
+    }
+    if (ballsFaced >= 20 && batSr >= 145.0) {
+      traits.add('Explosive Striker');
+    }
+    if (batInnings >= 2 && batAvg >= 38.0) {
+      traits.add('Run Machine');
+    }
+    if (batInnings >= 3 && (notOuts / batInnings) >= 0.4 && runs >= 30) {
+      traits.add('Clutch Finisher');
+    }
+    if (ballsBowled >= 24 && bowlEco <= 6.8) {
+      traits.add('Economy Anchor');
+    }
+    if (wickets >= 3 && bowlSr <= 16.0) {
+      traits.add('Strike Bowler');
+    }
+    if (catches + stumpings + runOuts >= 3 &&
+        totalMatches > 0 &&
+        ((catches + stumpings + runOuts) / totalMatches) >= 0.6) {
+      traits.add('Safe Hands');
+    }
+    if (potmCount >= 2) {
+      traits.add('POTM Magnet');
+    }
+
+    final bdryRuns = (fours * 4) + (sixes * 6);
+    final bdryPct = runs > 0 ? (bdryRuns / runs) * 100.0 : 0.0;
+    final runPct = runs > 0 ? ((runs - bdryRuns) / runs) * 100.0 : 0.0;
+
+    return PlayerCareerSummary(
+      matches: totalMatches,
+      batInnings: batInnings,
+      notOuts: notOuts,
+      runs: runs,
+      ballsFaced: ballsFaced,
+      highScore: highScore,
+      highScoreNotOut: highScoreNotOut,
+      highScoreOpp: highScoreOpp,
+      thirties: thirties,
+      fifties: fifties,
+      hundreds: hundreds,
+      fours: fours,
+      sixes: sixes,
+      dotsFaced: dotsFaced,
+      ducks: ducks,
+      bowlInnings: bowlInnings,
+      ballsBowled: ballsBowled,
+      maidens: maidens,
+      runsConceded: runsConceded,
+      wickets: wickets,
+      bestBowlWkts: bestBowlWkts,
+      bestBowlRuns: bestBowlWkts < 0 ? 0 : bestBowlRuns,
+      bestBowlOpp: bestBowlOpp,
+      threeW: threeW,
+      fourW: fourW,
+      fiveW: fiveW,
+      dotsBowled: dotsBowled,
+      wides: wides,
+      noBalls: noBalls,
+      catches: catches,
+      stumpings: stumpings,
+      runOuts: runOuts,
+      bestFieldMatch: bestFieldMatch,
+      potmCount: potmCount,
+      titlesWon: wonEditionIds.length,
+      avgMatchRating: avgRating,
+      bestMatchRating: bestMatchRating > -900 ? bestMatchRating : 0.0,
+      recentForm: recentForm,
+      insights: PlayerInsightsData(
+        traitTags: traits,
+        groupStageSplit: gSplit,
+        knockoutSplit: koSplit,
+        winsSplit: wSplit,
+        lossesSplit: lSplit,
+        bestBatOpponent: bestBatOpp,
+        toughestBatOpponent: toughestBatOpp,
+        bestBowlOpponent: favBowlOpp,
+        allOpponents: oppStats,
+        dismissals: dismissalsList,
+        boundaryRunPct: bdryPct,
+        runningRunPct: runPct,
+      ),
+    );
+  }
+
+  /// Loads all global players for the searchable Player-vs-Player Compare picker.
+  static Future<List<PlayerPickerItem>> loadAllPlayersForCompare({
+    required int excludePlayerId,
+  }) async {
+    final db = await DatabaseHelper.instance.database;
+
+    final playerRows = await db.query(
+      'players',
+      where: 'id != ?',
+      whereArgs: [excludePlayerId],
+      orderBy: 'name ASC',
+    );
+    if (playerRows.isEmpty) return [];
+
+    final membershipRows = await db.rawQuery('''
+    SELECT tp.player_id, t.short_name, t.council_id
+    FROM team_players tp
+    INNER JOIN teams t ON tp.team_id = t.id
+    UNION
+    SELECT mps.player_id, t.short_name, t.council_id
+    FROM match_player_stats mps
+    INNER JOIN teams t ON mps.team_id = t.id
+  ''');
+
+    final Map<int, List<String>> shortsByPlayer = {};
+    final Map<int, IntSet> councilsByPlayer = {};
+    for (final r in membershipRows) {
+      final pid = (r['player_id'] as num).toInt();
+      final short = (r['short_name'] as String?) ?? '';
+      final cid = (r['council_id'] as num).toInt();
+      councilsByPlayer.putIfAbsent(pid, () => <int>{}).add(cid);
+      if (short.isNotEmpty) {
+        final list = shortsByPlayer.putIfAbsent(pid, () => <String>[]);
+        if (!list.contains(short)) list.add(short);
+      }
+    }
+
+    return playerRows.map((row) {
+      final p = Player.fromMap(row);
+      final pid = p.id!;
+      final shorts = shortsByPlayer[pid] ?? const [];
+      return PlayerPickerItem(
+        playerId: pid,
+        name: p.name,
+        role: p.role,
+        battingStyle: p.battingStyle,
+        jerseyNumber: p.jerseyNumber,
+        photoPath: p.photoPath,
+        teamSummary: shorts.isEmpty ? 'Free Agent' : shorts.join(', '),
+        councilIds: councilsByPlayer[pid] ?? const {},
+      );
+    }).toList();
   }
 }
