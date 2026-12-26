@@ -18,6 +18,7 @@ import '../wheel/wheel_engine.dart';
 import '../wheel/wheel_models.dart';
 import '../wheel/wheel_selector.dart';
 import '../widgets/player_avatar.dart';
+import '../widgets/player_arrival_dialog.dart';
 
 class LiveMatchScreen extends StatefulWidget {
   final int matchId;
@@ -56,6 +57,89 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
   TeamComparisonData? _overallCompare;
   TeamComparisonData? _h2hCompare;
   bool _loadingCompare = false;
+
+  bool _showArrivalCards = true;
+
+  Future<void> _triggerOpenersArrival(int strikerId, int nonStrikerId) async {
+    final ctrl = _controller;
+    final match = _match;
+    if (!_showArrivalCards || ctrl == null || match == null || !mounted) return;
+    final inn = ctrl.currentInnings;
+    await showOpenersArrivalDialog(
+      context: context,
+      strikerId: strikerId,
+      nonStrikerId: nonStrikerId,
+      councilId: widget.tournament.councilId,
+      editionId: match.editionId,
+      format: match.format,
+      matchStage: match.matchStage,
+      matchTitle: match.matchTitle,
+      opponentTeamId: inn.bowlingTeamId,
+      opponentShort: inn.bowlingTeamShort,
+      teamShort: inn.battingTeamShort,
+      isSuperOver: inn.isSuperOver,
+    );
+  }
+
+  Future<void> _triggerBatterArrival(
+    int batterId, {
+    bool forceShow = false,
+  }) async {
+    final ctrl = _controller;
+    final match = _match;
+    if ((!_showArrivalCards && !forceShow) ||
+        ctrl == null ||
+        match == null ||
+        !mounted) {
+      return;
+    }
+    final inn = ctrl.currentInnings;
+    await showPlayerArrivalDialog(
+      context: context,
+      playerId: batterId,
+      councilId: widget.tournament.councilId,
+      editionId: match.editionId,
+      format: match.format,
+      matchStage: match.matchStage,
+      matchTitle: match.matchTitle,
+      opponentTeamId: inn.bowlingTeamId,
+      opponentShort: inn.bowlingTeamShort,
+      teamShort: inn.battingTeamShort,
+      isBowlingMode: false,
+      isSuperOver: inn.isSuperOver,
+      customBanner: forceShow ? 'BATTER AT THE CREASE' : null,
+    );
+  }
+
+  Future<void> _triggerBowlerArrival(
+    int bowlerId, {
+    bool forceShow = false,
+  }) async {
+    final ctrl = _controller;
+    final match = _match;
+    if ((!_showArrivalCards && !forceShow) ||
+        ctrl == null ||
+        match == null ||
+        !mounted) {
+      return;
+    }
+    final inn = ctrl.currentInnings;
+    await showPlayerArrivalDialog(
+      context: context,
+      playerId: bowlerId,
+      councilId: widget.tournament.councilId,
+      editionId: match.editionId,
+      format: match.format,
+      matchStage: match.matchStage,
+      matchTitle: match.matchTitle,
+      opponentTeamId: inn.battingTeamId,
+      opponentShort: inn.battingTeamShort,
+      teamShort: inn.bowlingTeamShort,
+      isBowlingMode: true,
+      isSuperOver: inn.isSuperOver,
+      customBanner: forceShow ? 'CURRENT BOWLER' : null,
+    );
+  }
 
   @override
   void initState() {
@@ -308,14 +392,14 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                         (pickedStriker == null || pickedNonStriker == null)
                         ? null
                         : () {
+                            final sId = pickedStriker!;
+                            final nsId = pickedNonStriker!;
                             Navigator.pop(sheetCtx);
                             setState(() {
-                              ctrl.selectOpeners(
-                                pickedStriker!,
-                                pickedNonStriker!,
-                              );
+                              ctrl.selectOpeners(sId, nsId);
                             });
                             _persistState();
+                            _triggerOpenersArrival(sId, nsId);
                           },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.gold,
@@ -428,6 +512,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
     if (picked != null && mounted) {
       setState(() => ctrl.selectNewBatter(picked));
       _persistState();
+      await _triggerBatterArrival(picked);
     }
   }
 
@@ -528,8 +613,14 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
     );
 
     if (picked != null && mounted) {
+      final isFirstSpellInInnings = ctrl.currentInnings.bowlers
+          .where((b) => b.playerId == picked)
+          .every((b) => b.balls == 0 && b.runsConceded == 0);
       setState(() => ctrl.selectBowler(picked));
       _persistState();
+      if (isFirstSpellInInnings) {
+        await _triggerBowlerArrival(picked);
+      }
     }
   }
 
@@ -623,6 +714,24 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                   ),
                 ),
               ],
+              SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                activeThumbColor: AppColors.gold,
+                secondary: const Icon(Icons.tv_rounded, color: AppColors.gold),
+                title: const Text(
+                  'Broadcast Arrival Cards',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text(
+                  'Show player stats & rankings when batters/bowlers arrive',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+                ),
+                value: _showArrivalCards,
+                onChanged: (val) {
+                  Navigator.pop(sheetCtx);
+                  setState(() => _showArrivalCards = val);
+                },
+              ),
               if (isLive) ...[
                 Divider(color: AppColors.danger.withValues(alpha: 0.3)),
                 ListTile(
@@ -951,29 +1060,40 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                 ),
                 const SizedBox(height: 6),
                 if (bowler != null)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          bowler.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
+                  InkWell(
+                    onTap: () =>
+                        _triggerBowlerArrival(bowler.playerId, forceShow: true),
+                    borderRadius: BorderRadius.circular(6),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              bowler.name,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
-                        ),
+                          _MiniCol(bowler.oversText, width: 32),
+                          _MiniCol('${bowler.maidens}', width: 24),
+                          _MiniCol('${bowler.runsConceded}', width: 28),
+                          _MiniCol(
+                            '${bowler.wickets}',
+                            width: 24,
+                            color: AppColors.gold,
+                          ),
+                          _MiniCol(
+                            bowler.economy.toStringAsFixed(1),
+                            width: 38,
+                          ),
+                        ],
                       ),
-                      _MiniCol(bowler.oversText, width: 32),
-                      _MiniCol('${bowler.maidens}', width: 24),
-                      _MiniCol('${bowler.runsConceded}', width: 28),
-                      _MiniCol(
-                        '${bowler.wickets}',
-                        width: 24,
-                        color: AppColors.gold,
-                      ),
-                      _MiniCol(bowler.economy.toStringAsFixed(1), width: 38),
-                    ],
+                    ),
                   )
                 else
                   const Padding(
@@ -1455,31 +1575,35 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
   }
 
   Widget _buildLiveBatterRow(BatterLine b, {required bool isStriker}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              isStriker ? '${b.name} *' : b.name,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: isStriker ? AppColors.gold : AppColors.textPrimary,
-                fontSize: 12.5,
-                fontWeight: isStriker ? FontWeight.bold : FontWeight.w500,
+    return InkWell(
+      onTap: () => _triggerBatterArrival(b.playerId, forceShow: true),
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                isStriker ? '${b.name} *' : b.name,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: isStriker ? AppColors.gold : AppColors.textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: isStriker ? FontWeight.bold : FontWeight.w500,
+                ),
               ),
             ),
-          ),
-          _MiniCol(
-            '${b.runs}',
-            width: 28,
-            color: isStriker ? AppColors.gold : null,
-          ),
-          _MiniCol('${b.balls}', width: 28),
-          _MiniCol('${b.fours}', width: 24),
-          _MiniCol('${b.sixes}', width: 24),
-          _MiniCol(b.strikeRate.toStringAsFixed(1), width: 42),
-        ],
+            _MiniCol(
+              '${b.runs}',
+              width: 28,
+              color: isStriker ? AppColors.gold : null,
+            ),
+            _MiniCol('${b.balls}', width: 28),
+            _MiniCol('${b.fours}', width: 24),
+            _MiniCol('${b.sixes}', width: 24),
+            _MiniCol(b.strikeRate.toStringAsFixed(1), width: 42),
+          ],
+        ),
       ),
     );
   }
