@@ -53,19 +53,31 @@ class _TournamentsScreenState extends State<TournamentsScreen> {
   }
 
   Future<void> _loadTournaments() async {
-    if (widget.council.id == null) return;
-    final tournaments = await DatabaseHelper.instance
-        .getTournamentsByCouncilAndYear(widget.council.id!, _selectedYear);
-    final competitions = await DatabaseHelper.instance.getCompetitionsByCouncil(
-      widget.council.id!,
-    );
+    if (widget.council.id == null) {
+      if (mounted) setState(() => _isLoading = false);
+      return;
+    }
+    try {
+      final tournaments = await DatabaseHelper.instance
+          .getTournamentsByCouncilAndYear(widget.council.id!, _selectedYear);
+      final competitions = await DatabaseHelper.instance
+          .getCompetitionsByCouncil(widget.council.id!);
 
-    if (!mounted) return;
-    setState(() {
-      _tournaments = tournaments;
-      _competitions = competitions;
-      _isLoading = false;
-    });
+      if (!mounted) return;
+      setState(() {
+        _tournaments = tournaments;
+        _competitions = competitions;
+      });
+    } catch (e, st) {
+      debugPrint('TournamentsScreen._loadTournaments error: $e\n$st');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to load tournaments: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   void _openCreateTournamentSheet() {
@@ -595,15 +607,17 @@ class _TournamentsScreenState extends State<TournamentsScreen> {
           ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: _isReadOnly
-              ? Container(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  alignment: Alignment.center,
-                  child: Text(
-                    'Viewing $_selectedYear (Read-Only)',
-                    style: const TextStyle(
-                      color: AppColors.textMuted,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
+              ? SizedBox(
+                  height: 50,
+                  width: double.infinity,
+                  child: Center(
+                    child: Text(
+                      'Viewing $_selectedYear (Read-Only)',
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
                     ),
                   ),
                 )

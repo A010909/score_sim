@@ -36,6 +36,7 @@ class BatterLine {
   int balls;
   int fours;
   int sixes;
+  int dotBalls;
   int battingOrder;
   String? dismissalType;
   String? dismissalText;
@@ -54,6 +55,7 @@ class BatterLine {
     this.balls = 0,
     this.fours = 0,
     this.sixes = 0,
+    this.dotBalls = 0,
     this.battingOrder = 99,
     this.dismissalType,
     this.dismissalText,
@@ -82,6 +84,7 @@ class BatterLine {
     'balls': balls,
     'fours': fours,
     'sixes': sixes,
+    'dotBalls': dotBalls,
     'battingOrder': battingOrder,
     'dismissalType': dismissalType,
     'dismissalText': dismissalText,
@@ -104,6 +107,7 @@ class BatterLine {
     balls: m['balls'] as int? ?? 0,
     fours: m['fours'] as int? ?? 0,
     sixes: m['sixes'] as int? ?? 0,
+    dotBalls: m['dotBalls'] as int? ?? 0,
     battingOrder: m['battingOrder'] as int? ?? 99,
     dismissalType: m['dismissalType'] as String?,
     dismissalText: m['dismissalText'] as String?,
@@ -124,6 +128,7 @@ class BowlerLine {
   int wickets;
   int wides;
   int noBalls;
+  int dotBalls;
   int currentOverRuns;
   int currentOverLegalBalls;
 
@@ -138,6 +143,7 @@ class BowlerLine {
     this.wickets = 0,
     this.wides = 0,
     this.noBalls = 0,
+    this.dotBalls = 0,
     this.currentOverRuns = 0,
     this.currentOverLegalBalls = 0,
   });
@@ -156,6 +162,7 @@ class BowlerLine {
     'wickets': wickets,
     'wides': wides,
     'noBalls': noBalls,
+    'dotBalls': dotBalls,
     'currentOverRuns': currentOverRuns,
     'currentOverLegalBalls': currentOverLegalBalls,
   };
@@ -171,6 +178,7 @@ class BowlerLine {
     wickets: m['wickets'] as int? ?? 0,
     wides: m['wides'] as int? ?? 0,
     noBalls: m['noBalls'] as int? ?? 0,
+    dotBalls: m['dotBalls'] as int? ?? 0,
     currentOverRuns: m['currentOverRuns'] as int? ?? 0,
     currentOverLegalBalls: m['currentOverLegalBalls'] as int? ?? 0,
   );
@@ -1002,6 +1010,10 @@ class LiveMatchController {
     striker.runs += runs;
     if (runs == 4) striker.fours++;
     if (runs == 6) striker.sixes++;
+    if (runs == 0) {
+      striker.dotBalls++;
+      bowler.dotBalls++;
+    }
 
     bowler.balls++;
     bowler.runsConceded += runs;
@@ -1128,6 +1140,8 @@ class LiveMatchController {
 
     bowler.balls++;
     bowler.currentOverLegalBalls++;
+    striker.dotBalls++;
+    bowler.dotBalls++;
 
     _ensureOverRunsIndex(inn, overNumber - 1);
 
@@ -1683,6 +1697,8 @@ class LiveMatchController {
           'wickets_taken': 0,
           'wides': 0,
           'no_balls': 0,
+          'dot_balls_faced': 0,
+          'dot_balls_bowled': 0,
           'catches': 0,
           'stumpings': 0,
           'run_outs': 0,
@@ -1704,6 +1720,7 @@ class LiveMatchController {
           r['dismissal_type'] = b.dismissalType;
           r['bowler_id'] = b.bowlerId;
           r['fielder_id'] = b.fielderId;
+          r['dot_balls_faced'] = (r['dot_balls_faced'] as int) + b.dotBalls;
         }
       }
 
@@ -1719,6 +1736,7 @@ class LiveMatchController {
         r['wickets_taken'] = (r['wickets_taken'] as int) + bw.wickets;
         r['wides'] = (r['wides'] as int) + bw.wides;
         r['no_balls'] = (r['no_balls'] as int) + bw.noBalls;
+        r['dot_balls_bowled'] = (r['dot_balls_bowled'] as int) + bw.dotBalls;
       }
 
       for (final f in inn.fielders) {

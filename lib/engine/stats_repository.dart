@@ -1,0 +1,2374 @@
+import '../database/database_helper.dart';
+import '../models/match.dart';
+import 'rating_engine.dart';
+
+enum StatsScope { council, tournament, team }
+
+enum StatsStageFilter {
+  all,
+  groupLeague,
+  knockouts,
+  finals;
+
+  String get label => switch (this) {
+    StatsStageFilter.all => 'All Stages',
+    StatsStageFilter.groupLeague => 'Group / League',
+    StatsStageFilter.knockouts => 'Knockouts',
+    StatsStageFilter.finals => 'Finals',
+  };
+}
+
+class StatsFilter {
+  final StatsScope scope;
+  final int? councilId;
+  final int? editionId;
+  final int? teamId;
+  final CricketFormat? format; // null = All Formats
+  final int? year; // null = All Time
+  final StatsStageFilter stageFilter;
+
+  const StatsFilter({
+    required this.scope,
+    this.councilId,
+    this.editionId,
+    this.teamId,
+    this.format,
+    this.year,
+    this.stageFilter = StatsStageFilter.all,
+  });
+
+  bool get isAllTimeCouncil =>
+      scope == StatsScope.council && year == null && editionId == null;
+}
+
+class StatEntry {
+  final int entityId; // playerId or teamId
+  final bool isTeam;
+  final String name;
+  final String subtitle;
+  final String? imagePath;
+  final int jerseyNumber;
+  final String shortName;
+  final String col1;
+  final String col2;
+  final String col3;
+
+  const StatEntry({
+    required this.entityId,
+    required this.isTeam,
+    required this.name,
+    required this.subtitle,
+    this.imagePath,
+    this.jerseyNumber = 0,
+    this.shortName = '',
+    required this.col1,
+    required this.col2,
+    required this.col3,
+  });
+}
+
+class StatLeaderboard {
+  final String id;
+  final String title;
+  final String
+  category; // 'Batting', 'Bowling', 'Fielding', 'Impact', 'Results', 'Rankings'
+  final String col1Label;
+  final String col2Label;
+  final String col3Label;
+  final List<StatEntry> entries;
+  final String? cutoffNote;
+
+  const StatLeaderboard({
+    required this.id,
+    required this.title,
+    required this.category,
+    required this.col1Label,
+    required this.col2Label,
+    required this.col3Label,
+    required this.entries,
+    this.cutoffNote,
+  });
+}
+
+class _PlayerAgg {
+  final int playerId;
+  String name;
+  String? photoPath;
+  int jerseyNumber;
+  String latestTeamShort;
+  final Set<int> matchIds = {};
+
+  int batInnings = 0;
+  int notOuts = 0;
+  int runs = 0;
+  int ballsFaced = 0;
+  int fours = 0;
+  int sixes = 0;
+  int dotsFaced = 0;
+  int thirties = 0;
+  int fifties = 0;
+  int hundreds = 0;
+  int ducks = 0;
+
+  int highScore = -1;
+  bool highScoreNotOut = false;
+  int highScoreBalls = 0;
+  String highScoreOpp = '';
+
+  double bestInnSr = -1.0;
+  String bestInnSrScore = '';
+  String bestInnSrOpp = '';
+  int bestInnSrRuns = 0;
+
+  int bowlInnings = 0;
+  int ballsBowled = 0;
+  int maidens = 0;
+  int runsConceded = 0;
+  int wickets = 0;
+  int dotsBowled = 0;
+  int threeW = 0;
+  int fourW = 0;
+  int fiveW = 0;
+
+  int bestBowlWkts = -1;
+  int bestBowlRuns = 9999;
+  int bestBowlBalls = 0;
+  String bestBowlOpp = '';
+
+  int catches = 0;
+  int stumpings = 0;
+  int runOuts = 0;
+  int bestFieldMatch = 0;
+  String bestFieldType = '';
+  String bestFieldOpp = '';
+
+  int potmCount = 0;
+  double totalMatchRating = 0.0;
+  double totalPottRating = 0.0;
+  double bestMatchRating = -999.0;
+  String bestMatchPerf = '';
+  String bestMatchOpp = '';
+
+  _PlayerAgg({
+    required this.playerId,
+    required this.name,
+    this.photoPath,
+    this.jerseyNumber = 0,
+    this.latestTeamShort = '',
+  });
+
+  int get matches => matchIds.length;
+  int get dismissals => batInnings - notOuts;
+  double get batAvg =>
+      dismissals > 0 ? runs / dismissals : (runs > 0 ? runs.toDouble() : 0.0);
+  double get batSr => ballsFaced > 0 ? (runs / ballsFaced) * 100.0 : 0.0;
+  int get totalBoundaries => fours + sixes;
+  int get boundaryRuns => (fours * 4) + (sixes * 6);
+  double get boundaryPct => runs > 0 ? (boundaryRuns / runs) * 100.0 : 0.0;
+
+  double get bowlEco =>
+      ballsBowled > 0 ? (runsConceded * 6.0) / ballsBowled : 999.0;
+  double get bowlAvg => wickets > 0 ? runsConceded / wickets : 999.0;
+  double get bowlSr => wickets > 0 ? ballsBowled / wickets : 999.0;
+  double get bowlDotPct =>
+      ballsBowled > 0 ? (dotsBowled / ballsBowled) * 100.0 : 0.0;
+
+  int get totalFieldDismissals => catches + stumpings + runOuts;
+  double get avgMatchRating => matches > 0 ? totalMatchRating / matches : 0.0;
+  double get teamStarScore => RatingEngine.calculateTeamStarScore(
+    totalMatchRating: totalMatchRating,
+    matchesPlayed: matches,
+  );
+}
+
+class _TeamAgg {
+  final int teamId;
+  String name;
+  String shortName;
+  String? logoPath;
+
+  int matches = 0;
+  int won = 0;
+  int lost = 0;
+  int tied = 0;
+  int noResult = 0;
+  int superOverWins = 0;
+  int titles = 0;
+  final Set<int> editionIds = {};
+
+  int currentWinStreak = 0;
+  int longestWinStreak = 0;
+
+  int batInnings = 0;
+  int runsFor = 0;
+  int ballsFor = 0;
+  int nrrRunsFor = 0;
+  int nrrBallsFor = 0;
+  int nrrRunsAgainst = 0;
+  int nrrBallsAgainst = 0;
+
+  int highTotal = -1;
+  int highTotalWkts = 0;
+  int highTotalBalls = 0;
+  String highTotalOpp = '';
+
+  int lowTotal = 99999;
+  int lowTotalWkts = 0;
+  int lowTotalBalls = 0;
+  String lowTotalOpp = '';
+
+  int bigTotalsCount = 0;
+
+  int highestChaseScore = -1;
+  int highestChaseWkts = 0;
+  int highestChaseTarget = 0;
+  String highestChaseOpp = '';
+
+  int lowestDefendedScore = 99999;
+  int lowestDefendedWkts = 0;
+  int lowestDefendedMargin = 0;
+  String lowestDefendedOpp = '';
+
+  int biggestRunWinMargin = -1;
+  String biggestRunWinScore = '';
+  String biggestRunWinOpp = '';
+
+  int biggestWktWinMargin = -1;
+  int biggestWktWinBallsLeft = -1;
+  String biggestWktWinOpp = '';
+
+  int bowlInnings = 0;
+  int runsAgainst = 0;
+  int ballsAgainst = 0;
+  int wicketsTaken = 0;
+  int allOutsCaused = 0;
+
+  int teamSixes = 0;
+  int teamFours = 0;
+
+  _TeamAgg({
+    required this.teamId,
+    required this.name,
+    required this.shortName,
+    this.logoPath,
+  });
+
+  int get decidedMatches => won + lost + tied;
+  double get winPct =>
+      decidedMatches > 0 ? (won / decidedMatches) * 100.0 : 0.0;
+  double get nrr {
+    final rf = nrrBallsFor == 0 ? 0.0 : (nrrRunsFor * 6.0) / nrrBallsFor;
+    final ra = nrrBallsAgainst == 0
+        ? 0.0
+        : (nrrRunsAgainst * 6.0) / nrrBallsAgainst;
+    return rf - ra;
+  }
+
+  double get rpo => ballsFor > 0 ? (runsFor * 6.0) / ballsFor : 0.0;
+  double get bowlEco =>
+      ballsAgainst > 0 ? (runsAgainst * 6.0) / ballsAgainst : 999.0;
+  double get bowlAvg => wicketsTaken > 0 ? runsAgainst / wicketsTaken : 999.0;
+}
+
+class StatsRepository {
+  static const int maxLeaderboardSize = 100;
+
+  static String _oversFmt(int balls) => '${balls ~/ 6}.${balls % 6}';
+
+  static String _buildStageWhereClause(StatsStageFilter stageFilter) {
+    return switch (stageFilter) {
+      StatsStageFilter.all => '',
+      StatsStageFilter.groupLeague =>
+        " AND m.match_stage IN ('group', 'league')",
+      StatsStageFilter.knockouts => " AND m.match_stage IN ('knockout', 'qualifier', 'eliminator', 'quarterFinal', 'semiFinal', 'finalMatch')",
+      StatsStageFilter.finals => " AND m.match_stage = 'finalMatch'",
+    };
+  }
+
+  // ===========================================================================
+  // PLAYER LEADERBOARDS (ALL 36 TABS)
+  // ===========================================================================
+  static Future<List<StatLeaderboard>> loadPlayerLeaderboards(
+    StatsFilter filter,
+  ) async {
+    final db = await DatabaseHelper.instance.database;
+
+    final whereParts = <String>["m.status IN ('completed', 'abandoned')"];
+    final args = <Object?>[];
+
+    if (filter.councilId != null) {
+      whereParts.add('c.council_id = ?');
+      args.add(filter.councilId);
+    }
+    if (filter.editionId != null) {
+      whereParts.add('m.edition_id = ?');
+      args.add(filter.editionId);
+    }
+    if (filter.teamId != null) {
+      whereParts.add('mps.team_id = ?');
+      args.add(filter.teamId);
+    }
+    if (filter.format != null) {
+      whereParts.add('m.format = ?');
+      args.add(filter.format!.name);
+    }
+    if (filter.year != null) {
+      whereParts.add('m.year = ?');
+      args.add(filter.year);
+    }
+
+    final stageSql = _buildStageWhereClause(filter.stageFilter);
+
+    final rows = await db.rawQuery('''
+      SELECT mps.*,
+             p.name AS player_name,
+             p.photo_path AS player_photo,
+             p.jersey_number AS player_jersey,
+             t.short_name AS team_short,
+             ot.short_name AS opp_short,
+             m.match_stage,
+             m.potm_player_id,
+             m.format AS match_format
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      INNER JOIN players p ON mps.player_id = p.id
+      INNER JOIN teams t ON mps.team_id = t.id
+      INNER JOIN teams ot ON mps.opponent_team_id = ot.id
+      WHERE ${whereParts.join(' AND ')}$stageSql
+      ORDER BY COALESCE(m.completed_at, m.created_at) ASC, m.id ASC
+    ''', args);
+
+    final Map<int, _PlayerAgg> byPlayer = {};
+
+    // Per-innings SR cutoff scales by format
+    final innSrMinBalls = switch (filter.format) {
+      CricketFormat.odi => 25,
+      CricketFormat.test => 40,
+      _ => 10,
+    };
+
+    for (final r in rows) {
+      final pid = (r['player_id'] as num).toInt();
+      final matchId = (r['match_id'] as num).toInt();
+      final teamShort = (r['team_short'] as String?) ?? '';
+      final oppShort = (r['opp_short'] as String?) ?? '';
+      final stage = MatchStage.fromString(
+        (r['match_stage'] as String?) ?? 'match',
+      );
+      final potmId = (r['potm_player_id'] as num?)?.toInt();
+
+      final agg = byPlayer.putIfAbsent(
+        pid,
+        () => _PlayerAgg(
+          playerId: pid,
+          name: (r['player_name'] as String?) ?? 'Player',
+          photoPath: r['player_photo'] as String?,
+          jerseyNumber: (r['player_jersey'] as num?)?.toInt() ?? 0,
+          latestTeamShort: teamShort,
+        ),
+      );
+      agg.latestTeamShort = teamShort;
+      final isNewMatch = agg.matchIds.add(matchId);
+
+      final didBat = ((r['did_bat'] as num?)?.toInt() ?? 0) == 1;
+      final runs = (r['runs_scored'] as num?)?.toInt() ?? 0;
+      final ballsFaced = (r['balls_faced'] as num?)?.toInt() ?? 0;
+      final fours = (r['fours'] as num?)?.toInt() ?? 0;
+      final sixes = (r['sixes'] as num?)?.toInt() ?? 0;
+      final isNotOut = ((r['is_not_out'] as num?)?.toInt() ?? 0) == 1;
+      final dotsFaced = (r['dot_balls_faced'] as num?)?.toInt() ?? 0;
+
+      final ballsBowled = (r['balls_bowled'] as num?)?.toInt() ?? 0;
+      final maidens = (r['maidens'] as num?)?.toInt() ?? 0;
+      final runsConceded = (r['runs_conceded'] as num?)?.toInt() ?? 0;
+      final wickets = (r['wickets_taken'] as num?)?.toInt() ?? 0;
+      final dotsBowled = (r['dot_balls_bowled'] as num?)?.toInt() ?? 0;
+
+      final catches = (r['catches'] as num?)?.toInt() ?? 0;
+      final stumpings = (r['stumpings'] as num?)?.toInt() ?? 0;
+      final runOuts = (r['run_outs'] as num?)?.toInt() ?? 0;
+      final matchRating = (r['match_rating'] as num?)?.toDouble() ?? 0.0;
+
+      if (didBat) {
+        agg.batInnings++;
+        if (isNotOut) agg.notOuts++;
+        agg.runs += runs;
+        agg.ballsFaced += ballsFaced;
+        agg.fours += fours;
+        agg.sixes += sixes;
+        agg.dotsFaced += dotsFaced;
+
+        if (runs >= 30) agg.thirties++;
+        if (runs >= 50 && runs < 100) agg.fifties++;
+        if (runs >= 100) agg.hundreds++;
+        if (runs == 0 && !isNotOut) agg.ducks++;
+
+        final betterHs =
+            runs > agg.highScore ||
+            (runs == agg.highScore && isNotOut && !agg.highScoreNotOut) ||
+            (runs == agg.highScore &&
+                isNotOut == agg.highScoreNotOut &&
+                ballsFaced < agg.highScoreBalls);
+        if (betterHs) {
+          agg.highScore = runs;
+          agg.highScoreNotOut = isNotOut;
+          agg.highScoreBalls = ballsFaced;
+          agg.highScoreOpp = oppShort;
+        }
+
+        if (ballsFaced >= innSrMinBalls) {
+          final sr = (runs / ballsFaced) * 100.0;
+          if (sr > agg.bestInnSr ||
+              (sr == agg.bestInnSr && runs > agg.bestInnSrRuns)) {
+            agg.bestInnSr = sr;
+            agg.bestInnSrScore = '$runs${isNotOut ? '*' : ''}($ballsFaced)';
+            agg.bestInnSrOpp = oppShort;
+            agg.bestInnSrRuns = runs;
+          }
+        }
+      }
+
+      if (ballsBowled > 0) {
+        agg.bowlInnings++;
+        agg.ballsBowled += ballsBowled;
+        agg.maidens += maidens;
+        agg.runsConceded += runsConceded;
+        agg.wickets += wickets;
+        agg.dotsBowled += dotsBowled;
+
+        if (wickets >= 3) agg.threeW++;
+        if (wickets >= 4) agg.fourW++;
+        if (wickets >= 5) agg.fiveW++;
+
+        final betterBbi =
+            wickets > agg.bestBowlWkts ||
+            (wickets == agg.bestBowlWkts && runsConceded < agg.bestBowlRuns);
+        if (betterBbi) {
+          agg.bestBowlWkts = wickets;
+          agg.bestBowlRuns = runsConceded;
+          agg.bestBowlBalls = ballsBowled;
+          agg.bestBowlOpp = oppShort;
+        }
+      }
+
+      final matchDis = catches + stumpings + runOuts;
+      agg.catches += catches;
+      agg.stumpings += stumpings;
+      agg.runOuts += runOuts;
+      if (matchDis > agg.bestFieldMatch) {
+        agg.bestFieldMatch = matchDis;
+        final parts = <String>[];
+        if (catches > 0) parts.add('${catches}c');
+        if (stumpings > 0) parts.add('${stumpings}st');
+        if (runOuts > 0) parts.add('${runOuts}ro');
+        agg.bestFieldType = parts.join(' ');
+        agg.bestFieldOpp = oppShort;
+      }
+
+      if (isNewMatch) {
+        final isPotm = potmId != null && potmId == pid;
+        if (isPotm) agg.potmCount++;
+        agg.totalMatchRating += matchRating;
+        agg.totalPottRating += RatingEngine.calculatePottMatchContribution(
+          matchRating: matchRating,
+          stage: stage,
+          isPotm: isPotm,
+        );
+
+        if (matchRating > agg.bestMatchRating) {
+          agg.bestMatchRating = matchRating;
+          final perfParts = <String>[];
+          if (didBat) perfParts.add('$runs${isNotOut ? '*' : ''}($ballsFaced)');
+          if (ballsBowled > 0) perfParts.add('$wickets/$runsConceded');
+          agg.bestMatchPerf = perfParts.isEmpty
+              ? 'Field'
+              : perfParts.join(' & ');
+          agg.bestMatchOpp = oppShort;
+        }
+      }
+    }
+
+    final players = byPlayer.values.toList();
+    final isCouncilAllTime = filter.isAllTimeCouncil;
+
+    // Smart minimum cutoffs (with automatic early-season relaxation if < 3 qualify)
+    final minBatInn = isCouncilAllTime ? 5 : 2;
+    final minBatDis = isCouncilAllTime ? 3 : 1;
+    final minBatBalls = switch (filter.format) {
+      CricketFormat.odi => isCouncilAllTime ? 120 : 40,
+      CricketFormat.test => isCouncilAllTime ? 150 : 60,
+      _ => isCouncilAllTime ? 60 : 20,
+    };
+    final minBowlBalls = switch (filter.format) {
+      CricketFormat.odi => isCouncilAllTime ? 180 : 60,
+      CricketFormat.test => isCouncilAllTime ? 240 : 90,
+      _ => isCouncilAllTime ? 72 : 24,
+    };
+    final minBowlWkts = isCouncilAllTime ? 5 : 2;
+
+    StatEntry pEntry(_PlayerAgg p, String c1, String c2, String c3) {
+      return StatEntry(
+        entityId: p.playerId,
+        isTeam: false,
+        name: p.name,
+        subtitle: p.latestTeamShort,
+        imagePath: p.photoPath,
+        jerseyNumber: p.jerseyNumber,
+        col1: c1,
+        col2: c2,
+        col3: c3,
+      );
+    }
+
+    List<_PlayerAgg> applyCutoff(
+      List<_PlayerAgg> source,
+      bool Function(_PlayerAgg) strictTest,
+      bool Function(_PlayerAgg) relaxedTest,
+      void Function(bool relaxed) onRelaxed,
+    ) {
+      final strict = source.where(strictTest).toList();
+      if (strict.length >= 3) {
+        onRelaxed(false);
+        return strict;
+      }
+      final relaxed = source.where(relaxedTest).toList();
+      onRelaxed(relaxed.length > strict.length);
+      return relaxed;
+    }
+
+    List<StatEntry> top100(
+      List<_PlayerAgg> list,
+      int Function(_PlayerAgg a, _PlayerAgg b) compare,
+      StatEntry Function(_PlayerAgg p) mapFn,
+    ) {
+      final copy = List<_PlayerAgg>.from(list)..sort(compare);
+      return copy.take(maxLeaderboardSize).map(mapFn).toList();
+    }
+
+    final boards = <StatLeaderboard>[];
+
+    // --- BATTING (14 Tabs) ---
+    boards.add(
+      StatLeaderboard(
+        id: 'most_runs',
+        title: 'Most Runs',
+        category: 'Batting',
+        col1Label: 'Runs',
+        col2Label: 'Inn',
+        col3Label: 'Avg',
+        entries: top100(
+          players.where((p) => p.runs > 0).toList(),
+          (a, b) {
+            final c = b.runs.compareTo(a.runs);
+            return c != 0 ? c : b.batAvg.compareTo(a.batAvg);
+          },
+          (p) => pEntry(
+            p,
+            '${p.runs}',
+            '${p.batInnings}',
+            p.batAvg.toStringAsFixed(1),
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_50s',
+        title: 'Most 50s',
+        category: 'Batting',
+        col1Label: '50s',
+        col2Label: 'Inn',
+        col3Label: 'Runs',
+        entries: top100(players.where((p) => p.fifties > 0).toList(), (a, b) {
+          final c = b.fifties.compareTo(a.fifties);
+          return c != 0 ? c : b.runs.compareTo(a.runs);
+        }, (p) => pEntry(p, '${p.fifties}', '${p.batInnings}', '${p.runs}')),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_100s',
+        title: 'Most 100s',
+        category: 'Batting',
+        col1Label: '100s',
+        col2Label: 'Inn',
+        col3Label: 'Runs',
+        entries: top100(players.where((p) => p.hundreds > 0).toList(), (a, b) {
+          final c = b.hundreds.compareTo(a.hundreds);
+          return c != 0 ? c : b.runs.compareTo(a.runs);
+        }, (p) => pEntry(p, '${p.hundreds}', '${p.batInnings}', '${p.runs}')),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'highest_score',
+        title: 'Highest Score',
+        category: 'Batting',
+        col1Label: 'HS',
+        col2Label: 'Balls',
+        col3Label: 'Opp',
+        entries: top100(
+          players.where((p) => p.highScore >= 0).toList(),
+          (a, b) {
+            final c = b.highScore.compareTo(a.highScore);
+            if (c != 0) return c;
+            if (a.highScoreNotOut != b.highScoreNotOut) {
+              return b.highScoreNotOut ? 1 : -1;
+            }
+            return a.highScoreBalls.compareTo(b.highScoreBalls);
+          },
+          (p) => pEntry(
+            p,
+            '${p.highScore}${p.highScoreNotOut ? '*' : ''}',
+            '${p.highScoreBalls}',
+            p.highScoreOpp,
+          ),
+        ),
+      ),
+    );
+
+    bool batAvgRelaxed = false;
+    final batAvgPool = applyCutoff(
+      players,
+      (p) =>
+          p.batInnings >= minBatInn &&
+          (p.dismissals >= minBatDis || p.runs >= 100),
+      (p) => p.batInnings >= 1 && p.runs > 0,
+      (r) => batAvgRelaxed = r,
+    );
+    boards.add(
+      StatLeaderboard(
+        id: 'bat_avg',
+        title: 'Batting Average',
+        category: 'Batting',
+        col1Label: 'Avg',
+        col2Label: 'Inn',
+        col3Label: 'Runs',
+        cutoffNote: batAvgRelaxed
+            ? 'Early stats — min $minBatInn inn cutoff relaxes until 3+ qualify'
+            : 'Min $minBatInn innings & $minBatDis dismissal${minBatDis == 1 ? '' : 's'}',
+        entries: top100(
+          batAvgPool,
+          (a, b) {
+            final c = b.batAvg.compareTo(a.batAvg);
+            return c != 0 ? c : b.runs.compareTo(a.runs);
+          },
+          (p) => pEntry(
+            p,
+            p.batAvg.toStringAsFixed(1),
+            '${p.batInnings}',
+            '${p.runs}',
+          ),
+        ),
+      ),
+    );
+
+    bool batSrRelaxed = false;
+    final batSrPool = applyCutoff(
+      players,
+      (p) => p.ballsFaced >= minBatBalls,
+      (p) => p.ballsFaced >= 6,
+      (r) => batSrRelaxed = r,
+    );
+    boards.add(
+      StatLeaderboard(
+        id: 'bat_sr',
+        title: 'Batting Strike Rate',
+        category: 'Batting',
+        col1Label: 'SR',
+        col2Label: 'Balls',
+        col3Label: 'Runs',
+        cutoffNote: batSrRelaxed
+            ? 'Early stats — min $minBatBalls balls cutoff relaxes until 3+ qualify'
+            : 'Min $minBatBalls balls faced',
+        entries: top100(
+          batSrPool,
+          (a, b) {
+            final c = b.batSr.compareTo(a.batSr);
+            return c != 0 ? c : b.runs.compareTo(a.runs);
+          },
+          (p) => pEntry(
+            p,
+            p.batSr.toStringAsFixed(1),
+            '${p.ballsFaced}',
+            '${p.runs}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_sixes',
+        title: 'Most Sixes',
+        category: 'Batting',
+        col1Label: '6s',
+        col2Label: 'Inn',
+        col3Label: 'Runs',
+        entries: top100(players.where((p) => p.sixes > 0).toList(), (a, b) {
+          final c = b.sixes.compareTo(a.sixes);
+          return c != 0 ? c : a.ballsFaced.compareTo(b.ballsFaced);
+        }, (p) => pEntry(p, '${p.sixes}', '${p.batInnings}', '${p.runs}')),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_fours',
+        title: 'Most Fours',
+        category: 'Batting',
+        col1Label: '4s',
+        col2Label: 'Inn',
+        col3Label: 'Runs',
+        entries: top100(players.where((p) => p.fours > 0).toList(), (a, b) {
+          final c = b.fours.compareTo(a.fours);
+          return c != 0 ? c : a.ballsFaced.compareTo(b.ballsFaced);
+        }, (p) => pEntry(p, '${p.fours}', '${p.batInnings}', '${p.runs}')),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_boundaries',
+        title: 'Most Boundaries',
+        category: 'Batting',
+        col1Label: '4s+6s',
+        col2Label: '4s',
+        col3Label: '6s',
+        entries: top100(
+          players.where((p) => p.totalBoundaries > 0).toList(),
+          (a, b) {
+            final c = b.totalBoundaries.compareTo(a.totalBoundaries);
+            return c != 0 ? c : b.sixes.compareTo(a.sixes);
+          },
+          (p) => pEntry(p, '${p.totalBoundaries}', '${p.fours}', '${p.sixes}'),
+        ),
+      ),
+    );
+
+    bool bdryPctRelaxed = false;
+    final bdryPctPool = applyCutoff(
+      players,
+      (p) => p.ballsFaced >= minBatBalls && p.runs > 0,
+      (p) => p.ballsFaced >= 6 && p.runs > 0,
+      (r) => bdryPctRelaxed = r,
+    );
+    boards.add(
+      StatLeaderboard(
+        id: 'boundary_pct',
+        title: 'Boundary %',
+        category: 'Batting',
+        col1Label: 'Bdry%',
+        col2Label: 'Bdry R',
+        col3Label: 'Runs',
+        cutoffNote: bdryPctRelaxed
+            ? 'Early stats — min $minBatBalls balls cutoff relaxes until 3+ qualify'
+            : 'Min $minBatBalls balls faced',
+        entries: top100(
+          bdryPctPool,
+          (a, b) {
+            final c = b.boundaryPct.compareTo(a.boundaryPct);
+            return c != 0 ? c : b.runs.compareTo(a.runs);
+          },
+          (p) => pEntry(
+            p,
+            '${p.boundaryPct.toStringAsFixed(1)}%',
+            '${p.boundaryRuns}',
+            '${p.runs}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_30s',
+        title: 'Most 30+ Scores',
+        category: 'Batting',
+        col1Label: '30+',
+        col2Label: 'Inn',
+        col3Label: 'Runs',
+        entries: top100(players.where((p) => p.thirties > 0).toList(), (a, b) {
+          final c = b.thirties.compareTo(a.thirties);
+          return c != 0 ? c : b.runs.compareTo(a.runs);
+        }, (p) => pEntry(p, '${p.thirties}', '${p.batInnings}', '${p.runs}')),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'best_inn_sr',
+        title: 'Best Innings SR',
+        category: 'Batting',
+        col1Label: 'SR',
+        col2Label: 'Score',
+        col3Label: 'Opp',
+        cutoffNote: 'Min $innSrMinBalls balls faced in an innings',
+        entries: top100(
+          players.where((p) => p.bestInnSr >= 0).toList(),
+          (a, b) {
+            final c = b.bestInnSr.compareTo(a.bestInnSr);
+            return c != 0 ? c : b.bestInnSrRuns.compareTo(a.bestInnSrRuns);
+          },
+          (p) => pEntry(
+            p,
+            p.bestInnSr.toStringAsFixed(1),
+            p.bestInnSrScore,
+            p.bestInnSrOpp,
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_not_outs',
+        title: 'Most Not Outs',
+        category: 'Batting',
+        col1Label: 'NO',
+        col2Label: 'Inn',
+        col3Label: 'Avg',
+        entries: top100(
+          players.where((p) => p.notOuts > 0).toList(),
+          (a, b) {
+            final c = b.notOuts.compareTo(a.notOuts);
+            return c != 0 ? c : b.runs.compareTo(a.runs);
+          },
+          (p) => pEntry(
+            p,
+            '${p.notOuts}',
+            '${p.batInnings}',
+            p.batAvg.toStringAsFixed(1),
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_ducks',
+        title: 'Most Ducks',
+        category: 'Batting',
+        col1Label: 'Ducks',
+        col2Label: 'Inn',
+        col3Label: 'Runs',
+        entries: top100(players.where((p) => p.ducks > 0).toList(), (a, b) {
+          final c = b.ducks.compareTo(a.ducks);
+          return c != 0 ? c : a.batInnings.compareTo(b.batInnings);
+        }, (p) => pEntry(p, '${p.ducks}', '${p.batInnings}', '${p.runs}')),
+      ),
+    );
+
+    // --- BOWLING (11 Tabs) ---
+    boards.add(
+      StatLeaderboard(
+        id: 'most_wickets',
+        title: 'Most Wickets',
+        category: 'Bowling',
+        col1Label: 'Wkts',
+        col2Label: 'Inn',
+        col3Label: 'Eco',
+        entries: top100(
+          players.where((p) => p.wickets > 0).toList(),
+          (a, b) {
+            final c = b.wickets.compareTo(a.wickets);
+            return c != 0 ? c : a.bowlEco.compareTo(b.bowlEco);
+          },
+          (p) => pEntry(
+            p,
+            '${p.wickets}',
+            '${p.bowlInnings}',
+            p.bowlEco.toStringAsFixed(2),
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'three_w_hauls',
+        title: '3-Wicket Hauls',
+        category: 'Bowling',
+        col1Label: '3W+',
+        col2Label: 'Inn',
+        col3Label: 'Wkts',
+        entries: top100(players.where((p) => p.threeW > 0).toList(), (a, b) {
+          final c = b.threeW.compareTo(a.threeW);
+          return c != 0 ? c : b.wickets.compareTo(a.wickets);
+        }, (p) => pEntry(p, '${p.threeW}', '${p.bowlInnings}', '${p.wickets}')),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'four_w_hauls',
+        title: '4-Wicket Hauls',
+        category: 'Bowling',
+        col1Label: '4W+',
+        col2Label: 'Inn',
+        col3Label: 'Wkts',
+        entries: top100(players.where((p) => p.fourW > 0).toList(), (a, b) {
+          final c = b.fourW.compareTo(a.fourW);
+          return c != 0 ? c : b.wickets.compareTo(a.wickets);
+        }, (p) => pEntry(p, '${p.fourW}', '${p.bowlInnings}', '${p.wickets}')),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'five_w_hauls',
+        title: '5-Wicket Hauls',
+        category: 'Bowling',
+        col1Label: '5W+',
+        col2Label: 'Inn',
+        col3Label: 'Wkts',
+        entries: top100(players.where((p) => p.fiveW > 0).toList(), (a, b) {
+          final c = b.fiveW.compareTo(a.fiveW);
+          return c != 0 ? c : b.wickets.compareTo(a.wickets);
+        }, (p) => pEntry(p, '${p.fiveW}', '${p.bowlInnings}', '${p.wickets}')),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'best_bowling',
+        title: 'Best Bowling (BBI)',
+        category: 'Bowling',
+        col1Label: 'BBI',
+        col2Label: 'Ov',
+        col3Label: 'Opp',
+        entries: top100(
+          players.where((p) => p.bestBowlWkts >= 0).toList(),
+          (a, b) {
+            final c = b.bestBowlWkts.compareTo(a.bestBowlWkts);
+            return c != 0 ? c : a.bestBowlRuns.compareTo(b.bestBowlRuns);
+          },
+          (p) => pEntry(
+            p,
+            '${p.bestBowlWkts}/${p.bestBowlRuns}',
+            _oversFmt(p.bestBowlBalls),
+            p.bestBowlOpp,
+          ),
+        ),
+      ),
+    );
+
+    bool bowlAvgRelaxed = false;
+    final bowlAvgPool = applyCutoff(
+      players,
+      (p) => p.wickets >= minBowlWkts,
+      (p) => p.wickets >= 1,
+      (r) => bowlAvgRelaxed = r,
+    );
+    boards.add(
+      StatLeaderboard(
+        id: 'bowl_avg',
+        title: 'Bowling Average',
+        category: 'Bowling',
+        col1Label: 'Avg',
+        col2Label: 'Wkts',
+        col3Label: 'Runs',
+        cutoffNote: bowlAvgRelaxed
+            ? 'Early stats — min $minBowlWkts wickets cutoff relaxes until 3+ qualify'
+            : 'Min $minBowlWkts wickets',
+        entries: top100(
+          bowlAvgPool,
+          (a, b) {
+            final c = a.bowlAvg.compareTo(b.bowlAvg);
+            return c != 0 ? c : b.wickets.compareTo(a.wickets);
+          },
+          (p) => pEntry(
+            p,
+            p.bowlAvg.toStringAsFixed(1),
+            '${p.wickets}',
+            '${p.runsConceded}',
+          ),
+        ),
+      ),
+    );
+
+    bool ecoRelaxed = false;
+    final ecoPool = applyCutoff(
+      players,
+      (p) => p.ballsBowled >= minBowlBalls,
+      (p) => p.ballsBowled >= 6,
+      (r) => ecoRelaxed = r,
+    );
+    boards.add(
+      StatLeaderboard(
+        id: 'best_economy',
+        title: 'Best Economy',
+        category: 'Bowling',
+        col1Label: 'Eco',
+        col2Label: 'Ov',
+        col3Label: 'Wkts',
+        cutoffNote: ecoRelaxed
+            ? 'Early stats — min ${minBowlBalls ~/ 6} overs cutoff relaxes until 3+ qualify'
+            : 'Min ${minBowlBalls ~/ 6} overs bowled',
+        entries: top100(
+          ecoPool,
+          (a, b) {
+            final c = a.bowlEco.compareTo(b.bowlEco);
+            return c != 0 ? c : b.ballsBowled.compareTo(a.ballsBowled);
+          },
+          (p) => pEntry(
+            p,
+            p.bowlEco.toStringAsFixed(2),
+            _oversFmt(p.ballsBowled),
+            '${p.wickets}',
+          ),
+        ),
+      ),
+    );
+
+    bool bowlSrRelaxed = false;
+    final bowlSrPool = applyCutoff(
+      players,
+      (p) => p.wickets >= minBowlWkts,
+      (p) => p.wickets >= 1,
+      (r) => bowlSrRelaxed = r,
+    );
+    boards.add(
+      StatLeaderboard(
+        id: 'bowl_sr',
+        title: 'Bowling Strike Rate',
+        category: 'Bowling',
+        col1Label: 'SR',
+        col2Label: 'Ov',
+        col3Label: 'Wkts',
+        cutoffNote: bowlSrRelaxed
+            ? 'Early stats — min $minBowlWkts wickets cutoff relaxes until 3+ qualify'
+            : 'Min $minBowlWkts wickets',
+        entries: top100(
+          bowlSrPool,
+          (a, b) {
+            final c = a.bowlSr.compareTo(b.bowlSr);
+            return c != 0 ? c : b.wickets.compareTo(a.wickets);
+          },
+          (p) => pEntry(
+            p,
+            p.bowlSr.toStringAsFixed(1),
+            _oversFmt(p.ballsBowled),
+            '${p.wickets}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_maidens',
+        title: 'Most Maidens',
+        category: 'Bowling',
+        col1Label: 'Mdns',
+        col2Label: 'Ov',
+        col3Label: 'Eco',
+        entries: top100(
+          players.where((p) => p.maidens > 0).toList(),
+          (a, b) {
+            final c = b.maidens.compareTo(a.maidens);
+            return c != 0 ? c : a.bowlEco.compareTo(b.bowlEco);
+          },
+          (p) => pEntry(
+            p,
+            '${p.maidens}',
+            _oversFmt(p.ballsBowled),
+            p.bowlEco.toStringAsFixed(2),
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_dots',
+        title: 'Most Dot Balls',
+        category: 'Bowling',
+        col1Label: 'Dots',
+        col2Label: 'Ov',
+        col3Label: 'Dot%',
+        entries: top100(
+          players.where((p) => p.dotsBowled > 0).toList(),
+          (a, b) {
+            final c = b.dotsBowled.compareTo(a.dotsBowled);
+            return c != 0 ? c : b.bowlDotPct.compareTo(a.bowlDotPct);
+          },
+          (p) => pEntry(
+            p,
+            '${p.dotsBowled}',
+            _oversFmt(p.ballsBowled),
+            '${p.bowlDotPct.toStringAsFixed(0)}%',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_overs',
+        title: 'Most Overs Bowled',
+        category: 'Bowling',
+        col1Label: 'Ov',
+        col2Label: 'Inn',
+        col3Label: 'Wkts',
+        entries: top100(
+          players.where((p) => p.ballsBowled > 0).toList(),
+          (a, b) {
+            final c = b.ballsBowled.compareTo(a.ballsBowled);
+            return c != 0 ? c : b.wickets.compareTo(a.wickets);
+          },
+          (p) => pEntry(
+            p,
+            _oversFmt(p.ballsBowled),
+            '${p.bowlInnings}',
+            '${p.wickets}',
+          ),
+        ),
+      ),
+    );
+
+    // --- FIELDING (5 Tabs) ---
+    boards.add(
+      StatLeaderboard(
+        id: 'most_catches',
+        title: 'Most Catches',
+        category: 'Fielding',
+        col1Label: 'Ct',
+        col2Label: 'Mat',
+        col3Label: 'Ct/M',
+        entries: top100(
+          players.where((p) => p.catches > 0).toList(),
+          (a, b) {
+            final c = b.catches.compareTo(a.catches);
+            return c != 0 ? c : a.matches.compareTo(b.matches);
+          },
+          (p) => pEntry(
+            p,
+            '${p.catches}',
+            '${p.matches}',
+            (p.matches > 0 ? p.catches / p.matches : 0.0).toStringAsFixed(2),
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_stumpings',
+        title: 'Most Stumpings',
+        category: 'Fielding',
+        col1Label: 'St',
+        col2Label: 'Mat',
+        col3Label: 'Dis',
+        entries: top100(
+          players.where((p) => p.stumpings > 0).toList(),
+          (a, b) {
+            final c = b.stumpings.compareTo(a.stumpings);
+            return c != 0 ? c : a.matches.compareTo(b.matches);
+          },
+          (p) => pEntry(
+            p,
+            '${p.stumpings}',
+            '${p.matches}',
+            '${p.totalFieldDismissals}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_run_outs',
+        title: 'Most Run Outs',
+        category: 'Fielding',
+        col1Label: 'RO',
+        col2Label: 'Mat',
+        col3Label: 'Dis',
+        entries: top100(
+          players.where((p) => p.runOuts > 0).toList(),
+          (a, b) {
+            final c = b.runOuts.compareTo(a.runOuts);
+            return c != 0 ? c : a.matches.compareTo(b.matches);
+          },
+          (p) => pEntry(
+            p,
+            '${p.runOuts}',
+            '${p.matches}',
+            '${p.totalFieldDismissals}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'total_dismissals',
+        title: 'Total Dismissals',
+        category: 'Fielding',
+        col1Label: 'Dis',
+        col2Label: 'Ct',
+        col3Label: 'St+RO',
+        entries: top100(
+          players.where((p) => p.totalFieldDismissals > 0).toList(),
+          (a, b) => b.totalFieldDismissals.compareTo(a.totalFieldDismissals),
+          (p) => pEntry(
+            p,
+            '${p.totalFieldDismissals}',
+            '${p.catches}',
+            '${p.stumpings + p.runOuts}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'best_field_match',
+        title: 'Best Fielding (Match)',
+        category: 'Fielding',
+        col1Label: 'Dis',
+        col2Label: 'Type',
+        col3Label: 'Opp',
+        entries: top100(
+          players.where((p) => p.bestFieldMatch > 0).toList(),
+          (a, b) => b.bestFieldMatch.compareTo(a.bestFieldMatch),
+          (p) =>
+              pEntry(p, '${p.bestFieldMatch}', p.bestFieldType, p.bestFieldOpp),
+        ),
+      ),
+    );
+
+    // --- IMPACT & AWARDS (3 Tabs) ---
+    boards.add(
+      StatLeaderboard(
+        id: 'most_matches',
+        title: 'Most Matches',
+        category: 'Impact',
+        col1Label: 'Mat',
+        col2Label: 'Runs',
+        col3Label: 'Wkts',
+        entries: top100(players, (a, b) {
+          final c = b.matches.compareTo(a.matches);
+          return c != 0 ? c : b.runs.compareTo(a.runs);
+        }, (p) => pEntry(p, '${p.matches}', '${p.runs}', '${p.wickets}')),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'most_potm',
+        title: 'Most POTM Awards',
+        category: 'Impact',
+        col1Label: 'POTM',
+        col2Label: 'Mat',
+        col3Label: 'Avg Rtg',
+        entries: top100(
+          players.where((p) => p.potmCount > 0).toList(),
+          (a, b) {
+            final c = b.potmCount.compareTo(a.potmCount);
+            return c != 0 ? c : b.avgMatchRating.compareTo(a.avgMatchRating);
+          },
+          (p) => pEntry(
+            p,
+            '${p.potmCount}',
+            '${p.matches}',
+            p.avgMatchRating.toStringAsFixed(1),
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'best_match_impact',
+        title: 'Best Match Impact',
+        category: 'Impact',
+        col1Label: 'Rtg',
+        col2Label: 'Perf',
+        col3Label: 'Opp',
+        entries: top100(
+          players.where((p) => p.bestMatchRating > -900).toList(),
+          (a, b) => b.bestMatchRating.compareTo(a.bestMatchRating),
+          (p) => pEntry(
+            p,
+            p.bestMatchRating.toStringAsFixed(0),
+            p.bestMatchPerf,
+            p.bestMatchOpp,
+          ),
+        ),
+      ),
+    );
+
+    // --- RANKINGS / RATINGS (Pinned at the End) ---
+    if (filter.scope == StatsScope.council && filter.councilId != null) {
+      final ratingFmt = filter.format ?? CricketFormat.t20;
+      boards.addAll(
+        await _loadCouncilPlayerRankings(
+          councilId: filter.councilId!,
+          format: ratingFmt,
+        ),
+      );
+    } else if (filter.scope == StatsScope.tournament) {
+      boards.add(
+        StatLeaderboard(
+          id: 'pott_ratings',
+          title: 'POTT Ratings',
+          category: 'Rankings',
+          col1Label: 'POTT',
+          col2Label: 'Mat',
+          col3Label: 'Avg Rtg',
+          entries: top100(
+            players,
+            (a, b) => b.totalPottRating.compareTo(a.totalPottRating),
+            (p) => pEntry(
+              p,
+              p.totalPottRating.toStringAsFixed(0),
+              '${p.matches}',
+              p.avgMatchRating.toStringAsFixed(1),
+            ),
+          ),
+        ),
+      );
+    } else if (filter.scope == StatsScope.team) {
+      boards.add(
+        StatLeaderboard(
+          id: 'team_star_ratings',
+          title: 'Team Star Ratings',
+          category: 'Rankings',
+          col1Label: 'Rating',
+          col2Label: 'Mat',
+          col3Label: 'Avg Rtg',
+          entries: top100(
+            players,
+            (a, b) => b.teamStarScore.compareTo(a.teamStarScore),
+            (p) => pEntry(
+              p,
+              p.teamStarScore.toStringAsFixed(0),
+              '${p.matches}',
+              p.avgMatchRating.toStringAsFixed(1),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return boards;
+  }
+
+  static Future<List<StatLeaderboard>> _loadCouncilPlayerRankings({
+    required int councilId,
+    required CricketFormat format,
+  }) async {
+    final db = await DatabaseHelper.instance.database;
+
+    Future<List<StatEntry>> fetchCategory(String category) async {
+      final rows = await db.rawQuery(
+        '''
+        SELECT cr.entity_id, cr.rating, cr.peak_rating, cr.matches_counted,
+               p.name, p.photo_path, p.jersey_number,
+               (
+                 SELECT t.short_name
+                 FROM match_player_stats mps2
+                 INNER JOIN teams t ON mps2.team_id = t.id
+                 WHERE mps2.player_id = p.id
+                 ORDER BY mps2.id DESC
+                 LIMIT 1
+               ) AS team_short
+        FROM council_ratings cr
+        INNER JOIN players p ON cr.entity_id = p.id
+        WHERE cr.council_id = ?
+          AND cr.format = ?
+          AND cr.category = ?
+        ORDER BY cr.rating DESC
+        LIMIT ?
+      ''',
+        [councilId, format.name, category, maxLeaderboardSize],
+      );
+
+      return rows.map((r) {
+        return StatEntry(
+          entityId: (r['entity_id'] as num).toInt(),
+          isTeam: false,
+          name: (r['name'] as String?) ?? 'Player',
+          subtitle: (r['team_short'] as String?) ?? format.label,
+          imagePath: r['photo_path'] as String?,
+          jerseyNumber: (r['jersey_number'] as num?)?.toInt() ?? 0,
+          col1: ((r['rating'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(0),
+          col2: ((r['peak_rating'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(
+            0,
+          ),
+          col3: '${(r['matches_counted'] as num?)?.toInt() ?? 0}',
+        );
+      }).toList();
+    }
+
+    // All-Rounder shows Rating | Bat | Bowl
+    final arRows = await db.rawQuery(
+      '''
+      SELECT cr.entity_id, cr.rating,
+             COALESCE(bat.rating, 0) AS bat_rating,
+             COALESCE(bowl.rating, 0) AS bowl_rating,
+             p.name, p.photo_path, p.jersey_number,
+             (
+               SELECT t.short_name
+               FROM match_player_stats mps2
+               INNER JOIN teams t ON mps2.team_id = t.id
+               WHERE mps2.player_id = p.id
+               ORDER BY mps2.id DESC
+               LIMIT 1
+             ) AS team_short
+      FROM council_ratings cr
+      INNER JOIN players p ON cr.entity_id = p.id
+      LEFT JOIN council_ratings bat
+        ON bat.council_id = cr.council_id AND bat.format = cr.format
+        AND bat.category = 'batting' AND bat.entity_id = cr.entity_id
+      LEFT JOIN council_ratings bowl
+        ON bowl.council_id = cr.council_id AND bowl.format = cr.format
+        AND bowl.category = 'bowling' AND bowl.entity_id = cr.entity_id
+      WHERE cr.council_id = ?
+        AND cr.format = ?
+        AND cr.category = 'all_rounder'
+      ORDER BY cr.rating DESC
+      LIMIT ?
+    ''',
+      [councilId, format.name, maxLeaderboardSize],
+    );
+
+    final arEntries = arRows.map((r) {
+      return StatEntry(
+        entityId: (r['entity_id'] as num).toInt(),
+        isTeam: false,
+        name: (r['name'] as String?) ?? 'Player',
+        subtitle: (r['team_short'] as String?) ?? format.label,
+        imagePath: r['photo_path'] as String?,
+        jerseyNumber: (r['jersey_number'] as num?)?.toInt() ?? 0,
+        col1: ((r['rating'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(0),
+        col2: ((r['bat_rating'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(0),
+        col3: ((r['bowl_rating'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(
+          0,
+        ),
+      );
+    }).toList();
+
+    return [
+      StatLeaderboard(
+        id: 'icc_batting_rankings',
+        title: 'Batting Rankings',
+        category: 'Rankings',
+        col1Label: 'Rating',
+        col2Label: 'Peak',
+        col3Label: 'Mat',
+        cutoffNote: 'ICC-Style ${format.label} Rankings (0–1000 scale)',
+        entries: await fetchCategory('batting'),
+      ),
+      StatLeaderboard(
+        id: 'icc_bowling_rankings',
+        title: 'Bowling Rankings',
+        category: 'Rankings',
+        col1Label: 'Rating',
+        col2Label: 'Peak',
+        col3Label: 'Mat',
+        cutoffNote: 'ICC-Style ${format.label} Rankings (0–1000 scale)',
+        entries: await fetchCategory('bowling'),
+      ),
+      StatLeaderboard(
+        id: 'icc_allrounder_rankings',
+        title: 'All-Rounder Rankings',
+        category: 'Rankings',
+        col1Label: 'Rating',
+        col2Label: 'Bat',
+        col3Label: 'Bowl',
+        cutoffNote: 'ICC Formula: (Batting × Bowling) ÷ 1000',
+        entries: arEntries,
+      ),
+    ];
+  }
+
+  // ===========================================================================
+  // TEAM LEADERBOARDS (ALL 22 TABS)
+  // ===========================================================================
+  static Future<List<StatLeaderboard>> loadTeamLeaderboards(
+    StatsFilter filter,
+  ) async {
+    final db = await DatabaseHelper.instance.database;
+
+    final whereParts = <String>["m.status IN ('completed', 'abandoned')"];
+    final args = <Object?>[];
+
+    if (filter.councilId != null) {
+      whereParts.add('c.council_id = ?');
+      args.add(filter.councilId);
+    }
+    if (filter.editionId != null) {
+      whereParts.add('m.edition_id = ?');
+      args.add(filter.editionId);
+    }
+    if (filter.format != null) {
+      whereParts.add('m.format = ?');
+      args.add(filter.format!.name);
+    }
+    if (filter.year != null) {
+      whereParts.add('m.year = ?');
+      args.add(filter.year);
+    }
+
+    final stageSql = _buildStageWhereClause(filter.stageFilter);
+
+    final matchRows = await db.rawQuery('''
+      SELECT m.*,
+             ta.name AS team_a_name, ta.short_name AS team_a_short, ta.logo_path AS team_a_logo,
+             tb.name AS team_b_name, tb.short_name AS team_b_short, tb.logo_path AS team_b_logo
+      FROM matches m
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      INNER JOIN teams ta ON m.team_a_id = ta.id
+      INNER JOIN teams tb ON m.team_b_id = tb.id
+      WHERE ${whereParts.join(' AND ')}$stageSql
+      ORDER BY COALESCE(m.completed_at, m.created_at) ASC, m.id ASC
+    ''', args);
+
+    final innRows = await db.rawQuery('''
+      SELECT mi.*
+      FROM match_innings mi
+      INNER JOIN matches m ON mi.match_id = m.id
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      WHERE ${whereParts.join(' AND ')}$stageSql
+        AND mi.is_super_over = 0
+      ORDER BY mi.match_id ASC, mi.innings_number ASC
+    ''', args);
+
+    final Map<int, DbRowList> inningsByMatch = {};
+    for (final ir in innRows) {
+      final mid = (ir['match_id'] as num).toInt();
+      inningsByMatch.putIfAbsent(mid, () => <DbRow>[]).add(ir);
+    }
+
+    final boundaryRows = await db.rawQuery('''
+      SELECT mps.team_id,
+             COALESCE(SUM(mps.sixes), 0) AS total_sixes,
+             COALESCE(SUM(mps.fours), 0) AS total_fours
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      WHERE ${whereParts.join(' AND ')}$stageSql
+      GROUP BY mps.team_id
+    ''', args);
+
+    final Map<int, _TeamAgg> byTeam = {};
+
+    _TeamAgg getTeam(int id, String name, String short, String? logo) {
+      return byTeam.putIfAbsent(
+        id,
+        () =>
+            _TeamAgg(teamId: id, name: name, shortName: short, logoPath: logo),
+      );
+    }
+
+    final bigTotalThreshold = switch (filter.format) {
+      CricketFormat.odi => 300,
+      CricketFormat.test => 400,
+      _ => 200,
+    };
+
+    for (final m in matchRows) {
+      final matchId = (m['id'] as num).toInt();
+      final editionId = (m['edition_id'] as num).toInt();
+      final teamAId = (m['team_a_id'] as num).toInt();
+      final teamBId = (m['team_b_id'] as num).toInt();
+      final oversLimit = (m['overs_limit'] as num?)?.toInt();
+      final status = (m['status'] as String?) ?? '';
+      final resultType = m['result_type'] as String?;
+      final winnerId = (m['winner_team_id'] as num?)?.toInt();
+
+      final a = getTeam(
+        teamAId,
+        (m['team_a_name'] as String?) ?? '',
+        (m['team_a_short'] as String?) ?? '',
+        m['team_a_logo'] as String?,
+      );
+      final b = getTeam(
+        teamBId,
+        (m['team_b_name'] as String?) ?? '',
+        (m['team_b_short'] as String?) ?? '',
+        m['team_b_logo'] as String?,
+      );
+
+      a.matches++;
+      b.matches++;
+      a.editionIds.add(editionId);
+      b.editionIds.add(editionId);
+
+      if (status == 'abandoned' || resultType == 'no_result') {
+        a.noResult++;
+        b.noResult++;
+      } else if (winnerId == null || resultType == 'tie') {
+        a.tied++;
+        b.tied++;
+        a.currentWinStreak = 0;
+        b.currentWinStreak = 0;
+      } else if (winnerId == teamAId) {
+        a.won++;
+        b.lost++;
+        if (resultType == 'super_over') a.superOverWins++;
+        a.currentWinStreak++;
+        if (a.currentWinStreak > a.longestWinStreak) {
+          a.longestWinStreak = a.currentWinStreak;
+        }
+        b.currentWinStreak = 0;
+      } else if (winnerId == teamBId) {
+        b.won++;
+        a.lost++;
+        if (resultType == 'super_over') b.superOverWins++;
+        b.currentWinStreak++;
+        if (b.currentWinStreak > b.longestWinStreak) {
+          b.longestWinStreak = b.currentWinStreak;
+        }
+        a.currentWinStreak = 0;
+      }
+
+      final inns = inningsByMatch[matchId] ?? const [];
+      for (int i = 0; i < inns.length; i++) {
+        final inn = inns[i];
+        final batId = (inn['batting_team_id'] as num).toInt();
+        final bowlId = (inn['bowling_team_id'] as num).toInt();
+        final runs = (inn['runs'] as num?)?.toInt() ?? 0;
+        final wkts = (inn['wickets'] as num?)?.toInt() ?? 0;
+        final balls = (inn['balls_bowled'] as num?)?.toInt() ?? 0;
+        final isAllOut = ((inn['is_all_out'] as num?)?.toInt() ?? 0) == 1;
+
+        final batTeam = batId == teamAId ? a : b;
+        final bowlTeam = bowlId == teamAId ? a : b;
+
+        batTeam.batInnings++;
+        batTeam.runsFor += runs;
+        batTeam.ballsFor += balls;
+
+        bowlTeam.bowlInnings++;
+        bowlTeam.runsAgainst += runs;
+        bowlTeam.ballsAgainst += balls;
+        bowlTeam.wicketsTaken += wkts;
+        if (isAllOut) bowlTeam.allOutsCaused++;
+
+        if (runs >= bigTotalThreshold) batTeam.bigTotalsCount++;
+
+        if (runs > batTeam.highTotal) {
+          batTeam.highTotal = runs;
+          batTeam.highTotalWkts = wkts;
+          batTeam.highTotalBalls = balls;
+          batTeam.highTotalOpp = bowlTeam.shortName;
+        }
+
+        // Lowest total: completed match, exclude winning 2nd-innings chases
+        final isWinningChase =
+            i == 1 && status == 'completed' && winnerId == batId;
+        if (status == 'completed' && !isWinningChase && balls > 0) {
+          if (runs < batTeam.lowTotal) {
+            batTeam.lowTotal = runs;
+            batTeam.lowTotalWkts = wkts;
+            batTeam.lowTotalBalls = balls;
+            batTeam.lowTotalOpp = bowlTeam.shortName;
+          }
+        }
+
+        // ICC NRR (excludes abandoned/no_result)
+        if (status == 'completed' && resultType != 'no_result') {
+          final effBalls = (isAllOut && oversLimit != null)
+              ? oversLimit * 6
+              : balls;
+          batTeam.nrrRunsFor += runs;
+          batTeam.nrrBallsFor += effBalls;
+          bowlTeam.nrrRunsAgainst += runs;
+          bowlTeam.nrrBallsAgainst += effBalls;
+        }
+      }
+
+      // 2-innings normal win records (Highest Chase, Lowest Defended, Biggest Margins)
+      if (status == 'completed' &&
+          resultType == 'normal' &&
+          inns.length >= 2 &&
+          winnerId != null) {
+        final inn1 = inns[0];
+        final inn2 = inns[1];
+        final bat1Id = (inn1['batting_team_id'] as num).toInt();
+        final bat2Id = (inn2['batting_team_id'] as num).toInt();
+        final r1 = (inn1['runs'] as num?)?.toInt() ?? 0;
+        final w1 = (inn1['wickets'] as num?)?.toInt() ?? 0;
+        final r2 = (inn2['runs'] as num?)?.toInt() ?? 0;
+        final w2 = (inn2['wickets'] as num?)?.toInt() ?? 0;
+        final b2 = (inn2['balls_bowled'] as num?)?.toInt() ?? 0;
+
+        final t1 = bat1Id == teamAId ? a : b;
+        final t2 = bat2Id == teamAId ? a : b;
+
+        if (winnerId == bat1Id) {
+          final margin = r1 - r2;
+          if (r1 < t1.lowestDefendedScore) {
+            t1.lowestDefendedScore = r1;
+            t1.lowestDefendedWkts = w1;
+            t1.lowestDefendedMargin = margin;
+            t1.lowestDefendedOpp = t2.shortName;
+          }
+          if (margin > t1.biggestRunWinMargin) {
+            t1.biggestRunWinMargin = margin;
+            t1.biggestRunWinScore = '$r1/$w1';
+            t1.biggestRunWinOpp = t2.shortName;
+          }
+        } else if (winnerId == bat2Id) {
+          final target = r1 + 1;
+          if (target > t2.highestChaseTarget) {
+            t2.highestChaseTarget = target;
+            t2.highestChaseScore = r2;
+            t2.highestChaseWkts = w2;
+            t2.highestChaseOpp = t1.shortName;
+          }
+          final wktMargin = (10 - w2).clamp(1, 10);
+          final ballsLeft = oversLimit != null
+              ? ((oversLimit * 6) - b2).clamp(0, 9999)
+              : 0;
+          if (wktMargin > t2.biggestWktWinMargin ||
+              (wktMargin == t2.biggestWktWinMargin &&
+                  ballsLeft > t2.biggestWktWinBallsLeft)) {
+            t2.biggestWktWinMargin = wktMargin;
+            t2.biggestWktWinBallsLeft = ballsLeft;
+            t2.biggestWktWinOpp = t1.shortName;
+          }
+        }
+      }
+    }
+
+    // Attach team sixes & fours
+    for (final br in boundaryRows) {
+      final tid = (br['team_id'] as num).toInt();
+      final agg = byTeam[tid];
+      if (agg != null) {
+        agg.teamSixes = (br['total_sixes'] as num?)?.toInt() ?? 0;
+        agg.teamFours = (br['total_fours'] as num?)?.toInt() ?? 0;
+      }
+    }
+
+    // Attach tournament trophies won (completed tournament_editions)
+    if (filter.councilId != null) {
+      final titleWhere = <String>[
+        'c.council_id = ?',
+        "te.status = 'completed'",
+        'te.winner_team_id IS NOT NULL',
+      ];
+      final titleArgs = <Object?>[filter.councilId];
+      if (filter.year != null) {
+        titleWhere.add('te.year = ?');
+        titleArgs.add(filter.year);
+      }
+      final titleRows = await db.rawQuery('''
+        SELECT te.winner_team_id, COUNT(*) AS cnt
+        FROM tournament_editions te
+        INNER JOIN competitions c ON te.competition_id = c.id
+        WHERE ${titleWhere.join(' AND ')}
+        GROUP BY te.winner_team_id
+      ''', titleArgs);
+      for (final tr in titleRows) {
+        final tid = (tr['winner_team_id'] as num).toInt();
+        final agg = byTeam[tid];
+        if (agg != null) {
+          agg.titles = (tr['cnt'] as num?)?.toInt() ?? 0;
+        }
+      }
+    }
+
+    final teams = byTeam.values.toList();
+    final minMatches = filter.isAllTimeCouncil ? 5 : 2;
+
+    StatEntry tEntry(_TeamAgg t, String c1, String c2, String c3) {
+      return StatEntry(
+        entityId: t.teamId,
+        isTeam: true,
+        name: t.name,
+        subtitle: t.shortName,
+        imagePath: t.logoPath,
+        shortName: t.shortName,
+        col1: c1,
+        col2: c2,
+        col3: c3,
+      );
+    }
+
+    List<_TeamAgg> applyTeamCutoff(
+      List<_TeamAgg> source,
+      bool Function(_TeamAgg) strictTest,
+      bool Function(_TeamAgg) relaxedTest,
+      void Function(bool relaxed) onRelaxed,
+    ) {
+      final strict = source.where(strictTest).toList();
+      if (strict.length >= 3) {
+        onRelaxed(false);
+        return strict;
+      }
+      final relaxed = source.where(relaxedTest).toList();
+      onRelaxed(relaxed.length > strict.length);
+      return relaxed;
+    }
+
+    List<StatEntry> top100(
+      List<_TeamAgg> list,
+      int Function(_TeamAgg a, _TeamAgg b) compare,
+      StatEntry Function(_TeamAgg t) mapFn,
+    ) {
+      final copy = List<_TeamAgg>.from(list)..sort(compare);
+      return copy.take(maxLeaderboardSize).map(mapFn).toList();
+    }
+
+    final boards = <StatLeaderboard>[];
+
+    // --- RESULTS & DOMINANCE (7 Tabs) ---
+    boards.add(
+      StatLeaderboard(
+        id: 'team_most_wins',
+        title: 'Most Wins',
+        category: 'Results',
+        col1Label: 'Won',
+        col2Label: 'Mat',
+        col3Label: 'Win%',
+        entries: top100(
+          teams.where((t) => t.won > 0).toList(),
+          (a, b) {
+            final c = b.won.compareTo(a.won);
+            return c != 0 ? c : b.winPct.compareTo(a.winPct);
+          },
+          (t) => tEntry(
+            t,
+            '${t.won}',
+            '${t.matches}',
+            '${t.winPct.toStringAsFixed(0)}%',
+          ),
+        ),
+      ),
+    );
+
+    bool winPctRelaxed = false;
+    final winPctPool = applyTeamCutoff(
+      teams,
+      (t) => t.decidedMatches >= minMatches,
+      (t) => t.decidedMatches >= 1,
+      (r) => winPctRelaxed = r,
+    );
+    boards.add(
+      StatLeaderboard(
+        id: 'team_win_pct',
+        title: 'Best Win %',
+        category: 'Results',
+        col1Label: 'Win%',
+        col2Label: 'Won',
+        col3Label: 'Mat',
+        cutoffNote: winPctRelaxed
+            ? 'Early stats — min $minMatches matches cutoff relaxes until 3+ qualify'
+            : 'Min $minMatches decided matches',
+        entries: top100(
+          winPctPool,
+          (a, b) {
+            final c = b.winPct.compareTo(a.winPct);
+            return c != 0 ? c : b.won.compareTo(a.won);
+          },
+          (t) => tEntry(
+            t,
+            '${t.winPct.toStringAsFixed(1)}%',
+            '${t.won}',
+            '${t.matches}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_most_matches',
+        title: 'Most Matches',
+        category: 'Results',
+        col1Label: 'Mat',
+        col2Label: 'Won',
+        col3Label: 'Lost',
+        entries: top100(teams, (a, b) {
+          final c = b.matches.compareTo(a.matches);
+          return c != 0 ? c : b.won.compareTo(a.won);
+        }, (t) => tEntry(t, '${t.matches}', '${t.won}', '${t.lost}')),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_trophies',
+        title: 'Most Trophies',
+        category: 'Results',
+        col1Label: 'Titles',
+        col2Label: 'Tours',
+        col3Label: 'Win%',
+        entries: top100(
+          teams.where((t) => t.titles > 0).toList(),
+          (a, b) {
+            final c = b.titles.compareTo(a.titles);
+            return c != 0 ? c : b.winPct.compareTo(a.winPct);
+          },
+          (t) => tEntry(
+            t,
+            '${t.titles}',
+            '${t.editionIds.length}',
+            '${t.winPct.toStringAsFixed(0)}%',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_nrr',
+        title: 'Best Net Run Rate',
+        category: 'Results',
+        col1Label: 'NRR',
+        col2Label: 'Won',
+        col3Label: 'Mat',
+        entries: top100(
+          teams.where((t) => t.nrrBallsFor > 0).toList(),
+          (a, b) => b.nrr.compareTo(a.nrr),
+          (t) => tEntry(
+            t,
+            t.nrr > 0
+                ? '+${t.nrr.toStringAsFixed(2)}'
+                : t.nrr.toStringAsFixed(2),
+            '${t.won}',
+            '${t.matches}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_win_streak',
+        title: 'Longest Win Streak',
+        category: 'Results',
+        col1Label: 'Best',
+        col2Label: 'Curr',
+        col3Label: 'Mat',
+        entries: top100(
+          teams.where((t) => t.longestWinStreak > 0).toList(),
+          (a, b) {
+            final c = b.longestWinStreak.compareTo(a.longestWinStreak);
+            return c != 0
+                ? c
+                : b.currentWinStreak.compareTo(a.currentWinStreak);
+          },
+          (t) => tEntry(
+            t,
+            '${t.longestWinStreak}',
+            '${t.currentWinStreak}',
+            '${t.matches}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_super_over_wins',
+        title: 'Super Over Wins',
+        category: 'Results',
+        col1Label: 'SO W',
+        col2Label: 'Ties',
+        col3Label: 'Mat',
+        entries: top100(
+          teams.where((t) => t.superOverWins > 0 || t.tied > 0).toList(),
+          (a, b) {
+            final c = b.superOverWins.compareTo(a.superOverWins);
+            return c != 0 ? c : b.tied.compareTo(a.tied);
+          },
+          (t) => tEntry(t, '${t.superOverWins}', '${t.tied}', '${t.matches}'),
+        ),
+      ),
+    );
+
+    // --- TEAM BATTING (8 Tabs) ---
+    boards.add(
+      StatLeaderboard(
+        id: 'team_high_total',
+        title: 'Highest Team Total',
+        category: 'Team Batting',
+        col1Label: 'Score',
+        col2Label: 'Ov',
+        col3Label: 'Opp',
+        entries: top100(
+          teams.where((t) => t.highTotal >= 0).toList(),
+          (a, b) => b.highTotal.compareTo(a.highTotal),
+          (t) => tEntry(
+            t,
+            '${t.highTotal}/${t.highTotalWkts}',
+            _oversFmt(t.highTotalBalls),
+            t.highTotalOpp,
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_low_total',
+        title: 'Lowest Team Total',
+        category: 'Team Batting',
+        col1Label: 'Score',
+        col2Label: 'Ov',
+        col3Label: 'Opp',
+        entries: top100(
+          teams.where((t) => t.lowTotal < 99999).toList(),
+          (a, b) => a.lowTotal.compareTo(b.lowTotal),
+          (t) => tEntry(
+            t,
+            '${t.lowTotal}/${t.lowTotalWkts}',
+            _oversFmt(t.lowTotalBalls),
+            t.lowTotalOpp,
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_total_runs',
+        title: 'Most Total Runs',
+        category: 'Team Batting',
+        col1Label: 'Runs',
+        col2Label: 'Inn',
+        col3Label: 'RPO',
+        entries: top100(
+          teams.where((t) => t.runsFor > 0).toList(),
+          (a, b) => b.runsFor.compareTo(a.runsFor),
+          (t) => tEntry(
+            t,
+            '${t.runsFor}',
+            '${t.batInnings}',
+            t.rpo.toStringAsFixed(2),
+          ),
+        ),
+      ),
+    );
+
+    bool rpoRelaxed = false;
+    final rpoPool = applyTeamCutoff(
+      teams,
+      (t) => t.batInnings >= minMatches,
+      (t) => t.batInnings >= 1,
+      (r) => rpoRelaxed = r,
+    );
+    boards.add(
+      StatLeaderboard(
+        id: 'team_rpo',
+        title: 'Best Team Run Rate',
+        category: 'Team Batting',
+        col1Label: 'RPO',
+        col2Label: 'Runs',
+        col3Label: 'Ov',
+        cutoffNote: rpoRelaxed
+            ? 'Early stats — min $minMatches innings cutoff relaxes until 3+ qualify'
+            : 'Min $minMatches innings',
+        entries: top100(
+          rpoPool,
+          (a, b) => b.rpo.compareTo(a.rpo),
+          (t) => tEntry(
+            t,
+            t.rpo.toStringAsFixed(2),
+            '${t.runsFor}',
+            _oversFmt(t.ballsFor),
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_sixes',
+        title: 'Most Team Sixes',
+        category: 'Team Batting',
+        col1Label: '6s',
+        col2Label: 'Inn',
+        col3Label: '6s/Inn',
+        entries: top100(
+          teams.where((t) => t.teamSixes > 0).toList(),
+          (a, b) => b.teamSixes.compareTo(a.teamSixes),
+          (t) => tEntry(
+            t,
+            '${t.teamSixes}',
+            '${t.batInnings}',
+            (t.batInnings > 0 ? t.teamSixes / t.batInnings : 0.0)
+                .toStringAsFixed(1),
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_fours',
+        title: 'Most Team Fours',
+        category: 'Team Batting',
+        col1Label: '4s',
+        col2Label: 'Inn',
+        col3Label: '4s/Inn',
+        entries: top100(
+          teams.where((t) => t.teamFours > 0).toList(),
+          (a, b) => b.teamFours.compareTo(a.teamFours),
+          (t) => tEntry(
+            t,
+            '${t.teamFours}',
+            '${t.batInnings}',
+            (t.batInnings > 0 ? t.teamFours / t.batInnings : 0.0)
+                .toStringAsFixed(1),
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_big_totals',
+        title: 'Most $bigTotalThreshold+ Totals',
+        category: 'Team Batting',
+        col1Label: '$bigTotalThreshold+',
+        col2Label: 'Inn',
+        col3Label: 'High',
+        entries: top100(
+          teams.where((t) => t.bigTotalsCount > 0).toList(),
+          (a, b) {
+            final c = b.bigTotalsCount.compareTo(a.bigTotalsCount);
+            return c != 0 ? c : b.highTotal.compareTo(a.highTotal);
+          },
+          (t) => tEntry(
+            t,
+            '${t.bigTotalsCount}',
+            '${t.batInnings}',
+            '${t.highTotal}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_highest_chase',
+        title: 'Highest Chase Won',
+        category: 'Team Batting',
+        col1Label: 'Score',
+        col2Label: 'Target',
+        col3Label: 'Opp',
+        entries: top100(
+          teams.where((t) => t.highestChaseTarget > 0).toList(),
+          (a, b) => b.highestChaseTarget.compareTo(a.highestChaseTarget),
+          (t) => tEntry(
+            t,
+            '${t.highestChaseScore}/${t.highestChaseWkts}',
+            '${t.highestChaseTarget}',
+            t.highestChaseOpp,
+          ),
+        ),
+      ),
+    );
+
+    // --- TEAM BOWLING & MARGINS (6 Tabs) ---
+    boards.add(
+      StatLeaderboard(
+        id: 'team_most_wickets',
+        title: 'Most Wickets Taken',
+        category: 'Team Bowling',
+        col1Label: 'Wkts',
+        col2Label: 'Inn',
+        col3Label: 'Avg',
+        entries: top100(
+          teams.where((t) => t.wicketsTaken > 0).toList(),
+          (a, b) => b.wicketsTaken.compareTo(a.wicketsTaken),
+          (t) => tEntry(
+            t,
+            '${t.wicketsTaken}',
+            '${t.bowlInnings}',
+            t.bowlAvg.toStringAsFixed(1),
+          ),
+        ),
+      ),
+    );
+
+    bool teamEcoRelaxed = false;
+    final teamEcoPool = applyTeamCutoff(
+      teams,
+      (t) => t.bowlInnings >= minMatches,
+      (t) => t.bowlInnings >= 1,
+      (r) => teamEcoRelaxed = r,
+    );
+    boards.add(
+      StatLeaderboard(
+        id: 'team_best_eco',
+        title: 'Best Team Economy',
+        category: 'Team Bowling',
+        col1Label: 'Eco',
+        col2Label: 'Ov',
+        col3Label: 'Wkts',
+        cutoffNote: teamEcoRelaxed
+            ? 'Early stats — min $minMatches innings cutoff relaxes until 3+ qualify'
+            : 'Min $minMatches innings',
+        entries: top100(
+          teamEcoPool,
+          (a, b) => a.bowlEco.compareTo(b.bowlEco),
+          (t) => tEntry(
+            t,
+            t.bowlEco.toStringAsFixed(2),
+            _oversFmt(t.ballsAgainst),
+            '${t.wicketsTaken}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_all_outs',
+        title: 'Most All-Outs',
+        category: 'Team Bowling',
+        col1Label: 'All-Out',
+        col2Label: 'Inn',
+        col3Label: 'Wkts',
+        entries: top100(
+          teams.where((t) => t.allOutsCaused > 0).toList(),
+          (a, b) {
+            final c = b.allOutsCaused.compareTo(a.allOutsCaused);
+            return c != 0 ? c : b.wicketsTaken.compareTo(a.wicketsTaken);
+          },
+          (t) => tEntry(
+            t,
+            '${t.allOutsCaused}',
+            '${t.bowlInnings}',
+            '${t.wicketsTaken}',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_lowest_defended',
+        title: 'Lowest Total Defended',
+        category: 'Team Bowling',
+        col1Label: 'Score',
+        col2Label: 'Opp',
+        col3Label: 'Margin',
+        entries: top100(
+          teams.where((t) => t.lowestDefendedScore < 99999).toList(),
+          (a, b) => a.lowestDefendedScore.compareTo(b.lowestDefendedScore),
+          (t) => tEntry(
+            t,
+            '${t.lowestDefendedScore}/${t.lowestDefendedWkts}',
+            t.lowestDefendedOpp,
+            '${t.lowestDefendedMargin}r',
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_biggest_run_win',
+        title: 'Biggest Win (Runs)',
+        category: 'Team Bowling',
+        col1Label: 'Margin',
+        col2Label: 'Score',
+        col3Label: 'Opp',
+        entries: top100(
+          teams.where((t) => t.biggestRunWinMargin > 0).toList(),
+          (a, b) => b.biggestRunWinMargin.compareTo(a.biggestRunWinMargin),
+          (t) => tEntry(
+            t,
+            '${t.biggestRunWinMargin}r',
+            t.biggestRunWinScore,
+            t.biggestRunWinOpp,
+          ),
+        ),
+      ),
+    );
+
+    boards.add(
+      StatLeaderboard(
+        id: 'team_biggest_wkt_win',
+        title: 'Biggest Win (Wkts)',
+        category: 'Team Bowling',
+        col1Label: 'Margin',
+        col2Label: 'Balls',
+        col3Label: 'Opp',
+        entries: top100(
+          teams.where((t) => t.biggestWktWinMargin > 0).toList(),
+          (a, b) {
+            final c = b.biggestWktWinMargin.compareTo(a.biggestWktWinMargin);
+            return c != 0
+                ? c
+                : b.biggestWktWinBallsLeft.compareTo(a.biggestWktWinBallsLeft);
+          },
+          (t) => tEntry(
+            t,
+            '${t.biggestWktWinMargin}w',
+            '${t.biggestWktWinBallsLeft}b',
+            t.biggestWktWinOpp,
+          ),
+        ),
+      ),
+    );
+
+    // --- TEAM RANKINGS (Pinned at the End) ---
+    if (filter.councilId != null) {
+      final ratingFmt = filter.format ?? CricketFormat.t20;
+      final ratingRows = await db.rawQuery(
+        '''
+        SELECT cr.entity_id, cr.rating, cr.peak_rating, cr.matches_counted,
+               t.name, t.short_name, t.logo_path
+        FROM council_ratings cr
+        INNER JOIN teams t ON cr.entity_id = t.id
+        WHERE cr.council_id = ?
+          AND cr.format = ?
+          AND cr.category = 'team'
+        ORDER BY cr.rating DESC
+        LIMIT ?
+      ''',
+        [filter.councilId, ratingFmt.name, maxLeaderboardSize],
+      );
+
+      final teamRankingEntries = ratingRows.map((r) {
+        return StatEntry(
+          entityId: (r['entity_id'] as num).toInt(),
+          isTeam: true,
+          name: (r['name'] as String?) ?? 'Team',
+          subtitle: (r['short_name'] as String?) ?? '',
+          imagePath: r['logo_path'] as String?,
+          shortName: (r['short_name'] as String?) ?? '',
+          col1: ((r['rating'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(0),
+          col2: ((r['peak_rating'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(
+            0,
+          ),
+          col3: '${(r['matches_counted'] as num?)?.toInt() ?? 0}',
+        );
+      }).toList();
+
+      boards.add(
+        StatLeaderboard(
+          id: 'icc_team_rankings',
+          title: 'Team Rankings',
+          category: 'Rankings',
+          col1Label: 'Rating',
+          col2Label: 'Peak',
+          col3Label: 'Mat',
+          cutoffNote:
+              'ICC-Style ${ratingFmt.label} Team Rankings (0–1000 scale)',
+          entries: teamRankingEntries,
+        ),
+      );
+    }
+
+    return boards;
+  }
+}
