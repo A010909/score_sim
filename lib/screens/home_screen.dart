@@ -1,11 +1,12 @@
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
 import '../models/council.dart';
 import '../theme/app_colors.dart';
+import '../widgets/award_plaque_card.dart';
 import 'council_dashboard_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -65,15 +66,16 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
+    final closingYear = _currentYear;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(
-          'End Year $_currentYear?',
+          'End Year $closingYear?',
           style: const TextStyle(color: AppColors.gold),
         ),
         content: Text(
-          'This will lock $_currentYear as read-only across ALL councils and advance the app calendar to ${_currentYear + 1}.',
+          'This will lock $closingYear as read-only across ALL councils, freeze Annual Ceremony awards (T20 / ODI / Test) into each council\'s Hall of Fame, and advance the app calendar to ${closingYear + 1}.',
         ),
         actions: [
           TextButton(
@@ -83,16 +85,31 @@ class _HomeScreenState extends State<HomeScreen> {
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             style: TextButton.styleFrom(foregroundColor: AppColors.gold),
-            child: Text('Advance to ${_currentYear + 1}'),
+            child: Text('Hold Ceremony & Advance'),
           ),
         ],
       ),
     );
 
     if (confirmed == true) {
-      final newYear = await DatabaseHelper.instance.advanceYear();
+      final frozenAwards = await DatabaseHelper.instance.endYearWithAwards(
+        closingYear,
+      );
+      final newYear = await DatabaseHelper.instance.getCurrentYear();
       if (!mounted) return;
       setState(() => _currentYear = newYear);
+
+      if (frozenAwards.isNotEmpty) {
+        await showAwardsCeremonyDialog(
+          context: context,
+          ceremonyTitle: '$closingYear Annual Awards Ceremony',
+          ceremonySubtitle:
+              '${frozenAwards.length} Official Honors Frozen into the Hall of Fame',
+          awards: frozenAwards,
+        );
+      }
+
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Welcome to Year $newYear!'),
@@ -136,7 +153,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Optional Logo Picker
                   Center(
                     child: GestureDetector(
                       onTap: () async {

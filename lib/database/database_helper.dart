@@ -3,6 +3,8 @@ import 'package:sqflite/sqflite.dart';
 
 import 'dart:convert';
 
+import '../engine/awards_engine.dart';
+import '../models/award.dart';
 import '../models/council.dart';
 import '../models/match.dart';
 import '../models/player.dart';
@@ -28,7 +30,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 9,
+      version: 10,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -55,6 +57,7 @@ class DatabaseHelper {
     await _createTournamentGroupTables(db);
     await _createMatchTables(db);
     await _createCouncilRatingsAndIndexes(db);
+    await _createAwardsTable(db);
   }
 
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
@@ -95,6 +98,10 @@ class DatabaseHelper {
       await _createCouncilRatingsAndIndexes(db);
       await _backfillDotBallsOnDb(db);
       await _recalculateAllCouncilRatingsOnDb(db);
+    }
+    if (oldVersion < 10) {
+      await _createAwardsTable(db);
+      await AwardsEngine.backfillAllAwardsOnDb(db);
     }
   }
 
@@ -671,7 +678,7 @@ class DatabaseHelper {
     int? winnerTeamId,
   }) async {
     final db = await database;
-    return await db.update(
+    final updated = await db.update(
       'tournament_editions',
       {
         'status': TournamentStatus.completed.name,
@@ -680,6 +687,8 @@ class DatabaseHelper {
       where: 'id = ?',
       whereArgs: [editionId],
     );
+    await AwardsEngine.generateTournamentAwardsOnDb(db, editionId);
+    return updated;
   }
 
   Future<int> deleteTournamentEdition(int editionId) async {
@@ -1739,6 +1748,135 @@ class DatabaseHelper {
         await txn.insert('council_ratings', rec.toDbRow(now));
       }
     });
+  }
+
+  // --- DB v10: Frozen Awards & Hall of Fame Operations ---
+
+  Future<void> _createAwardsTable(Database db) async {
+    await db.execute('''
+    CREATE TABLE IF NOT EXISTS awards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      council_id INTEGER NOT NULL,
+      year INTEGER NOT NULL,
+      edition_id INTEGER,
+      edition_name TEXT,
+      format TEXT NOT NULL DEFAULT 'all',
+      scope TEXT NOT NULL,
+      award_type TEXT NOT NULL,
+      award_title TEXT NOT NULL,
+      recipient_type TEXT NOT NULL,
+      recipient_id INTEGER NOT NULL,
+      recipient_name TEXT NOT NULL,
+      recipient_sub TEXT NOT NULL DEFAULT '',
+      recipient_image TEXT,
+      recipient_jersey INTEGER NOT NULL DEFAULT 0,
+      stat_headline TEXT NOT NULL,
+      stat_details TEXT NOT NULL,
+      prestige_rank INTEGER NOT NULL DEFAULT 50,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (council_id) REFERENCES councils (id) ON DELETE CASCADE,
+      FOREIGN KEY (edition_id) REFERENCES tournament_editions (id) ON DELETE CASCADE
+    )
+  ''');
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_awards_council_year ON awards (council_id, year DESC, prestige_rank ASC)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_awards_recipient ON awards (recipient_type, recipient_id)',
+    );
+  }
+
+  /// Freezes format-separated Annual Awards for every active council in [closingYear],
+  /// then advances the global app calendar to [closingYear + 1].
+  Future<List<AwardRecord>> endYearWithAwards(int closingYear) async {
+    final db = await database;
+    final activeCouncils = await db.rawQuery(
+      '''
+    SELECT DISTINCT c.council_id
+    FROM matches m
+    INNER JOIN tournament_editions te ON m.edition_id = te.id
+    INNER JOIN competitions c ON te.competition_id = c.id
+    WHERE m.year = ?
+      AND m.status IN ('completed', 'abandoned')
+  ''',
+      [closingYear],
+    );
+
+    final allFrozen = <AwardRecord>[];
+    for (final row in activeCouncils) {
+      final cid = (row['council_id'] as num).toInt();
+      final councilAwards =
+          await AwardsEngine.generateAnnualAwardsForCouncilYearOnDb(
+            db,
+            cid,
+            closingYear,
+          );
+      allFrozen.addAll(councilAwards);
+    }
+
+    await advanceYear();
+    return allFrozen;
+  }
+
+  Future<List<AwardRecord>> getAwardsByCouncil(int councilId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+    SELECT a.*, c.name AS council_name
+    FROM awards a
+    INNER JOIN councils c ON a.council_id = c.id
+    WHERE a.council_id = ?
+    ORDER BY a.year DESC,
+             CASE a.scope WHEN 'annual' THEN 0 ELSE 1 END,
+             a.prestige_rank ASC,
+             a.id ASC
+  ''',
+      [councilId],
+    );
+    return rows.map((m) => AwardRecord.fromMap(m)).toList();
+  }
+
+  Future<List<AwardRecord>> getAwardsByEdition(int editionId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+    SELECT a.*, c.name AS council_name
+    FROM awards a
+    INNER JOIN councils c ON a.council_id = c.id
+    WHERE a.edition_id = ?
+    ORDER BY a.prestige_rank ASC, a.id ASC
+  ''',
+      [editionId],
+    );
+    return rows.map((m) => AwardRecord.fromMap(m)).toList();
+  }
+
+  Future<List<AwardRecord>> getAwardsByPlayer(int playerId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+    SELECT a.*, c.name AS council_name
+    FROM awards a
+    INNER JOIN councils c ON a.council_id = c.id
+    WHERE a.recipient_type = 'player' AND a.recipient_id = ?
+    ORDER BY a.year DESC, a.prestige_rank ASC, a.id DESC
+  ''',
+      [playerId],
+    );
+    return rows.map((m) => AwardRecord.fromMap(m)).toList();
+  }
+
+  Future<Team?> getTeamById(int teamId) async {
+    final db = await database;
+    final rows = await db.query(
+      'teams',
+      where: 'id = ?',
+      whereArgs: [teamId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return Team.fromMap(rows.first);
   }
 }
 

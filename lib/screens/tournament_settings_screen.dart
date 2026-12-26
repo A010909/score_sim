@@ -1,12 +1,13 @@
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
 import '../models/team.dart';
 import '../models/tournament.dart';
 import '../theme/app_colors.dart';
+import '../widgets/award_plaque_card.dart';
 
 class TournamentSettingsScreen extends StatefulWidget {
   final TournamentEdition tournament;
@@ -124,7 +125,7 @@ class _TournamentSettingsScreenState extends State<TournamentSettingsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
-                    'Once finished, this tournament becomes permanently locked and cannot be edited. Select the champion:',
+                    'Once finished, this tournament becomes permanently locked and all Tournament Honors (Champion, POTT, Golden Bat/Ball & more) will be frozen into the Hall of Fame:',
                     style: TextStyle(
                       color: AppColors.textMuted,
                       fontSize: 13,
@@ -161,7 +162,7 @@ class _TournamentSettingsScreenState extends State<TournamentSettingsScreen> {
                 TextButton(
                   onPressed: () => Navigator.pop(context, true),
                   style: TextButton.styleFrom(foregroundColor: AppColors.gold),
-                  child: const Text('Finish & Lock'),
+                  child: const Text('Finish & Award'),
                 ),
               ],
             );
@@ -175,9 +176,24 @@ class _TournamentSettingsScreenState extends State<TournamentSettingsScreen> {
         editionId: widget.tournament.id!,
         winnerTeamId: selectedWinnerId,
       );
+      final frozenAwards = await DatabaseHelper.instance.getAwardsByEdition(
+        widget.tournament.id!,
+      );
       final refreshed = await DatabaseHelper.instance.getTournamentEditionById(
         widget.tournament.id!,
       );
+
+      if (!mounted) return;
+      if (frozenAwards.isNotEmpty) {
+        await showAwardsCeremonyDialog(
+          context: context,
+          ceremonyTitle: '${widget.tournament.name} Honors',
+          ceremonySubtitle:
+              'Season ${widget.tournament.seasonNumber}  •  ${frozenAwards.length} Official Awards Frozen',
+          awards: frozenAwards,
+        );
+      }
+
       if (mounted) {
         Navigator.pop(context, refreshed);
       }
@@ -190,7 +206,7 @@ class _TournamentSettingsScreenState extends State<TournamentSettingsScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Delete Tournament?'),
         content: Text(
-          'Permanently delete "${widget.tournament.name} (Season ${widget.tournament.seasonNumber})"? All groups and data inside this season will be removed. Teams and global players will stay safe.',
+          'Permanently delete "${widget.tournament.name} (Season ${widget.tournament.seasonNumber})"? All groups, matches, and tournament awards inside this season will be removed. Teams and global players will stay safe.',
         ),
         actions: [
           TextButton(
@@ -225,7 +241,6 @@ class _TournamentSettingsScreenState extends State<TournamentSettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Tournament Identity Summary
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
@@ -296,7 +311,6 @@ class _TournamentSettingsScreenState extends State<TournamentSettingsScreen> {
                 ),
               ),
             ] else ...[
-              // Banner Picker
               GestureDetector(
                 onTap: _pickBanner,
                 child: Container(

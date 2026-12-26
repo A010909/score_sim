@@ -2,10 +2,14 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
-import 'council_stats_screen.dart';
+import '../database/database_helper.dart';
+import '../models/award.dart';
 import '../models/council.dart';
 import '../theme/app_colors.dart';
+import '../widgets/award_plaque_card.dart';
 import 'council_settings_screen.dart';
+import 'council_stats_screen.dart';
+import 'hall_of_fame_screen.dart';
 import 'teams_screen.dart';
 import 'tournaments_screen.dart';
 
@@ -20,17 +24,48 @@ class CouncilDashboardScreen extends StatefulWidget {
 
 class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
   late Council _council;
+  List<AwardRecord> _hofAwards = [];
+  bool _loadingHof = true;
+  final PageController _hofPreviewController = PageController(
+    viewportFraction: 0.88,
+  );
 
   @override
   void initState() {
     super.initState();
     _council = widget.council;
+    _loadHallOfFamePreview();
+  }
+
+  @override
+  void dispose() {
+    _hofPreviewController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadHallOfFamePreview() async {
+    if (_council.id == null) {
+      if (mounted) setState(() => _loadingHof = false);
+      return;
+    }
+    try {
+      final awards = await DatabaseHelper.instance.getAwardsByCouncil(
+        _council.id!,
+      );
+      if (!mounted) return;
+      setState(() {
+        _hofAwards = awards;
+        _loadingHof = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingHof = false);
+    }
   }
 
   void _showComingSoon(String feature) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('$feature — coming next!'),
+        content: Text('$feature — coming next in Phase 08!'),
         duration: const Duration(seconds: 1),
       ),
     );
@@ -51,6 +86,14 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
     } else if (result is Council) {
       setState(() => _council = result);
     }
+  }
+
+  Future<void> _openHallOfFame() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => HallOfFameScreen(council: _council)),
+    );
+    _loadHallOfFamePreview();
   }
 
   Widget _buildCouncilLogo() {
@@ -120,6 +163,8 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final previewItems = _hofAwards.take(10).toList();
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -145,13 +190,26 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                   _buildCouncilLogo(),
                   const SizedBox(width: 16),
                   Expanded(
-                    child: Text(
-                      _council.name,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.textPrimary,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _council.name,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Est. ${_council.foundedYear}  •  ${_hofAwards.length} Hall of Fame Honor${_hofAwards.length == 1 ? '' : 's'}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   IconButton(
@@ -173,43 +231,46 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                 _buildNavCircle(
                   icon: Icons.emoji_events_outlined,
                   label: 'Tournaments',
-                  onTap: () {
-                    Navigator.push(
+                  onTap: () async {
+                    await Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (_) => TournamentsScreen(council: _council),
                       ),
                     );
+                    _loadHallOfFamePreview();
                   },
                 ),
                 _buildNavCircle(
                   icon: Icons.groups_outlined,
                   label: 'Teams',
-                  onTap: () {
-                    Navigator.push(
+                  onTap: () async {
+                    await Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (_) => TeamsScreen(council: _council),
                       ),
                     );
+                    _loadHallOfFamePreview();
                   },
                 ),
                 _buildNavCircle(
                   icon: Icons.bar_chart,
                   label: 'Stats',
-                  onTap: () {
-                    Navigator.push(
+                  onTap: () async {
+                    await Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (_) => CouncilStatsScreen(council: _council),
                       ),
                     );
+                    _loadHallOfFamePreview();
                   },
                 ),
                 _buildNavCircle(
                   icon: Icons.info_outline,
                   label: 'Info',
-                  onTap: () => _showComingSoon('Info'),
+                  onTap: () => _showComingSoon('Council Info & Records'),
                 ),
               ],
             ),
@@ -239,7 +300,7 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                   ],
                 ),
                 TextButton(
-                  onPressed: () => _showComingSoon('Hall of Fame Full Page'),
+                  onPressed: _openHallOfFame,
                   child: const Text(
                     '>>>',
                     style: TextStyle(
@@ -254,24 +315,81 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
 
             const SizedBox(height: 8),
 
-            // Hall of Fame Empty State Placeholder
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
+            // Live Ceremonial Hall of Fame Carousel
+            if (_loadingHof)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 28),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (previewItems.isEmpty)
+              InkWell(
+                onTap: _openHallOfFame,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.goldBorder),
-              ),
-              child: const Text(
-                'No Hall of Fame awards yet.\nStatic awards will appear here once awarded.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: AppColors.textMuted,
-                  fontSize: 14,
-                  height: 1.5,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 28,
+                    horizontal: 16,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppColors.goldBorder),
+                  ),
+                  child: const Text(
+                    'No Hall of Fame honors yet.\nFinish a tournament or complete a year to launch your first Awards Ceremony.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 14,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              )
+            else ...[
+              SizedBox(
+                height: 192,
+                child: PageView.builder(
+                  controller: _hofPreviewController,
+                  padEnds: false,
+                  itemCount: previewItems.length,
+                  itemBuilder: (context, index) {
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: AwardMiniPlaqueCard(
+                        award: previewItems[index],
+                        onTap: _openHallOfFame,
+                      ),
+                    );
+                  },
                 ),
               ),
-            ),
+              const SizedBox(height: 10),
+              Center(
+                child: OutlinedButton.icon(
+                  onPressed: _openHallOfFame,
+                  icon: const Icon(Icons.auto_awesome, size: 16),
+                  label: Text(
+                    'Enter Hall of Fame (${_hofAwards.length} Honors)',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.gold,
+                    side: const BorderSide(color: AppColors.gold),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 10,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

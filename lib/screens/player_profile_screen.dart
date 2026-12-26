@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../models/award.dart';
+import '../widgets/award_plaque_card.dart';
 import '../database/database_helper.dart';
 import '../engine/stats_repository.dart';
 import '../models/match.dart';
@@ -35,6 +37,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
   PlayerProfileFilterOptions _filterOptions =
       const PlayerProfileFilterOptions();
   List<PlayerRatingSnapshot> _ratings = [];
+  List<AwardRecord> _frozenAwards = [];
   PlayerCareerSummary _career = const PlayerCareerSummary();
 
   // Active Filters
@@ -86,6 +89,9 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
       final ratings = await StatsRepository.loadPlayerRatingSnapshots(
         widget.playerId,
       );
+      final awards = await DatabaseHelper.instance.getAwardsByPlayer(
+        widget.playerId,
+      );
       final others = await StatsRepository.loadAllPlayersForCompare(
         excludePlayerId: widget.playerId,
       );
@@ -103,6 +109,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
         _player = player;
         _filterOptions = options;
         _ratings = ratings;
+        _frozenAwards = awards;
         _allOtherPlayers = others;
         _career = career;
         _isLoading = false;
@@ -737,6 +744,55 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
               _MetricTileData('Best Rtg', c.bestMatchRating.toStringAsFixed(0)),
             ],
           ),
+
+          // 4B. Trophy Cabinet (Frozen Hall of Fame Honors)
+          if (_frozenAwards.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 8),
+              child: Text(
+                'TROPHY CABINET (${_frozenAwards.length} HONORS)',
+                style: const TextStyle(
+                  color: AppColors.gold,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 0.8,
+                ),
+              ),
+            ),
+            SizedBox(
+              height: 178,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _frozenAwards.length,
+                separatorBuilder: (_, index) => const SizedBox(width: 10),
+                itemBuilder: (context, index) {
+                  final aw = _frozenAwards[index];
+                  return SizedBox(
+                    width: 248,
+                    child: AwardMiniPlaqueCard(
+                      award: aw,
+                      onTap: () {
+                        showDialog(
+                          context: context,
+                          builder: (_) => Dialog(
+                            backgroundColor: Colors.transparent,
+                            insetPadding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 24,
+                            ),
+                            child: SingleChildScrollView(
+                              child: AwardPlaqueCard(award: aw),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
 
           // 5. Recent Form Strip (Last 5 Finalized Matches)
           if (c.recentForm.isNotEmpty) ...[
