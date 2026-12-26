@@ -756,29 +756,77 @@ class _MatchSetupScreenState extends State<MatchSetupScreen> {
             const SizedBox(height: 12),
             Row(
               children: CricketFormat.values.map((fmt) {
-                final selected = _selectedFormat == fmt;
+                final isLockedFormat = fmt != CricketFormat.t20;
+                final selected = _selectedFormat == fmt && !isLockedFormat;
                 return Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: ChoiceChip(
-                      label: Center(child: Text(fmt.label)),
-                      selected: selected,
-                      selectedColor: AppColors.gold,
-                      backgroundColor: AppColors.surface,
-                      side: BorderSide(
-                        color: selected ? AppColors.gold : AppColors.goldBorder,
-                      ),
-                      labelStyle: TextStyle(
-                        color: selected ? Colors.black : AppColors.textPrimary,
-                        fontWeight: FontWeight.bold,
-                      ),
-                      onSelected: (_) {
+                    child: GestureDetector(
+                      onTap: () {
+                        if (isLockedFormat) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                '${fmt.label} format is coming in a future update. T20 is active now!',
+                              ),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                          return;
+                        }
                         setState(() {
                           _selectedFormat = fmt;
                           _oversController.text =
                               fmt.defaultOvers?.toString() ?? '';
                         });
                       },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? AppColors.gold
+                              : (isLockedFormat
+                                    ? AppColors.surfaceElevated.withValues(
+                                        alpha: 0.55,
+                                      )
+                                    : AppColors.surface),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: selected
+                                ? AppColors.gold
+                                : AppColors.goldBorder.withValues(
+                                    alpha: isLockedFormat ? 0.35 : 1.0,
+                                  ),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (isLockedFormat) ...[
+                              const Icon(
+                                Icons.lock_outline,
+                                size: 13,
+                                color: AppColors.textMuted,
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            Text(
+                              isLockedFormat
+                                  ? '${fmt.label} • Soon'
+                                  : fmt.label,
+                              style: TextStyle(
+                                color: selected
+                                    ? Colors.black
+                                    : (isLockedFormat
+                                          ? AppColors.textMuted
+                                          : AppColors.textPrimary),
+                                fontSize: isLockedFormat ? 11.5 : 13,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 );

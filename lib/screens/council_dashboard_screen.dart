@@ -8,6 +8,7 @@ import '../models/council.dart';
 import '../theme/app_colors.dart';
 import '../widgets/award_plaque_card.dart';
 import 'council_settings_screen.dart';
+import 'council_info_screen.dart';
 import 'council_stats_screen.dart';
 import 'hall_of_fame_screen.dart';
 import 'teams_screen.dart';
@@ -60,15 +61,6 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
     } catch (_) {
       if (mounted) setState(() => _loadingHof = false);
     }
-  }
-
-  void _showComingSoon(String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$feature — coming next in Phase 08!'),
-        duration: const Duration(seconds: 1),
-      ),
-    );
   }
 
   Future<void> _openSettings() async {
@@ -270,7 +262,15 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                 _buildNavCircle(
                   icon: Icons.info_outline,
                   label: 'Info',
-                  onTap: () => _showComingSoon('Council Info & Records'),
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CouncilInfoScreen(council: _council),
+                      ),
+                    );
+                    _loadHallOfFamePreview();
+                  },
                 ),
               ],
             ),
