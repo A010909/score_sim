@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../engine/stats_repository.dart';
+import '../widgets/side_scroll_stats_view.dart';
 import 'live_match_screen.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
@@ -37,6 +39,10 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
   List<TournamentGroup> _groups = [];
   List<CricketMatch> _matches = [];
   TournamentHighlights _highlights = const TournamentHighlights();
+  bool _statsTeamMode = false;
+  StatsStageFilter _statsStageFilter = StatsStageFilter.all;
+  List<StatLeaderboard> _statsBoards = [];
+  bool _statsLoading = false;
   bool _isLoading = true;
 
   // Teams Tab state
@@ -87,6 +93,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       final refreshed = await DatabaseHelper.instance.getTournamentEditionById(
         _tournament.id!,
       );
+      final statsBoards = await _fetchTournamentStats();
 
       if (!mounted) return;
       setState(() {
@@ -2476,34 +2483,277 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     );
   }
 
-  Widget _buildPlaceholderTab(String title, String subtitle) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(
-                color: AppColors.gold,
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
+  Future<List<StatLeaderboard>> _fetchTournamentStats() async {
+    if (_tournament.id == null) return [];
+    final filter = StatsFilter(
+      scope: StatsScope.tournament,
+      councilId: widget.council.id,
+      editionId: _tournament.id,
+      stageFilter: _statsStageFilter,
+    );
+    return _statsTeamMode
+        ? StatsRepository.loadTeamLeaderboards(filter)
+        : StatsRepository.loadPlayerLeaderboards(filter);
+  }
+
+  Future<void> _reloadTournamentStats() async {
+    setState(() => _statsLoading = true);
+    try {
+      final boards = await _fetchTournamentStats();
+      if (mounted) setState(() => _statsBoards = boards);
+    } finally {
+      if (mounted) setState(() => _statsLoading = false);
+    }
+  }
+
+  Widget _buildStatisticsTab() {
+    // Extract POTT #1 leader when in Player mode
+    StatEntry? pottLeader;
+    if (!_statsTeamMode) {
+      final pottBoards = _statsBoards.where((b) => b.id == 'pott_ratings');
+      if (pottBoards.isNotEmpty && pottBoards.first.entries.isNotEmpty) {
+        pottLeader = pottBoards.first.entries.first;
+      }
+    }
+
+    return Column(
+      children: [
+        // Top Filter Bar: Player/Team Toggle + Stage Dropdown
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Row(
+            children: [
+              // Player | Team Switcher
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.goldBorder),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GestureDetector(
+                      onTap: () {
+                        if (!_statsTeamMode) return;
+                        setState(() => _statsTeamMode = false);
+                        _reloadTournamentStats();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: !_statsTeamMode
+                              ? AppColors.gold
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Text(
+                          'Player',
+                          style: TextStyle(
+                            color: !_statsTeamMode
+                                ? Colors.black
+                                : AppColors.textMuted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () {
+                        if (_statsTeamMode) return;
+                        setState(() => _statsTeamMode = true);
+                        _reloadTournamentStats();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _statsTeamMode
+                              ? AppColors.gold
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Text(
+                          'Team',
+                          style: TextStyle(
+                            color: _statsTeamMode
+                                ? Colors.black
+                                : AppColors.textMuted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppColors.textMuted,
-                fontSize: 13,
-                height: 1.5,
+
+              const Spacer(),
+
+              // Stage Filter Dropdown
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.goldBorder),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<StatsStageFilter>(
+                    value: _statsStageFilter,
+                    dropdownColor: AppColors.surface,
+                    icon: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: AppColors.gold,
+                      size: 18,
+                    ),
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    items: StatsStageFilter.values.map((st) {
+                      return DropdownMenuItem<StatsStageFilter>(
+                        value: st,
+                        child: Text(st.label),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val == null || val == _statsStageFilter) return;
+                      setState(() => _statsStageFilter = val);
+                      _reloadTournamentStats();
+                    },
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
+
+        // Pinned POTT Leader Card
+        if (pottLeader != null)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  AppColors.gold.withValues(alpha: 0.20),
+                  AppColors.surface,
+                ],
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+              ),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.gold, width: 1.3),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: const BoxDecoration(
+                    color: AppColors.gold,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.workspace_premium,
+                    color: Colors.black,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _tournament.isCompleted
+                            ? 'PLAYER OF THE TOURNAMENT'
+                            : 'POTT RACE LEADER',
+                        style: const TextStyle(
+                          color: AppColors.gold,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.9,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${pottLeader.name} (${pottLeader.subtitle})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      pottLeader.col1,
+                      style: const TextStyle(
+                        color: AppColors.gold,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Text(
+                      '${pottLeader.col2}M • ${pottLeader.col3} avg',
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+        // Side-Scrollable Leaderboards
+        Expanded(
+          child: _statsLoading
+              ? const Center(child: CircularProgressIndicator())
+              : SideScrollStatsView(
+                  key: ValueKey(
+                    'tour_stats_${_statsTeamMode}_${_statsStageFilter.name}',
+                  ),
+                  leaderboards: _statsBoards,
+                  onEntryTap: (entry) {
+                    if (entry.isTeam) {
+                      final matchTeam = _editionTeams.where(
+                        (et) => et.team.id == entry.entityId,
+                      );
+                      if (matchTeam.isNotEmpty) {
+                        _openTeamDetail(matchTeam.first.team);
+                      }
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            '${entry.name} — Player Career Profile unlocks in P6-T4!',
+                          ),
+                          duration: const Duration(seconds: 1),
+                        ),
+                      );
+                    }
+                  },
+                ),
+        ),
+      ],
     );
   }
 
@@ -2547,10 +2797,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
                 _buildTeamsTab(),
                 _buildMatchesTab(),
                 _buildPointsTab(),
-                _buildPlaceholderTab(
-                  'Tournament Statistics',
-                  'Side-scrollable leaderboards and Player of the Tournament ratings will populate here in Phase 06.',
-                ),
+                _buildStatisticsTab(),
               ],
             ),
     );

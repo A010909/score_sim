@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'dart:math' as math;
 
+import '../engine/stats_repository.dart';
+import '../widgets/team_comparison_widget.dart';
 import '../engine/rating_engine.dart';
 import '../database/database_helper.dart';
 import '../engine/live_match_controller.dart';
@@ -50,6 +52,10 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
   int _ballsInningsIdx = 0;
   int _infoSubTabIndex = 0; // 0=INFO, 1=SQUAD, 2=COMPARE, 3=HEAD TO HEAD
   int _superStarsFilterIdx = 0; // 0 = All Players, 1 = Team A, 2 = Team B
+  bool _compareAllFormats = false;
+  TeamComparisonData? _overallCompare;
+  TeamComparisonData? _h2hCompare;
+  bool _loadingCompare = false;
 
   @override
   void initState() {
@@ -109,6 +115,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
       _ballsInningsIdx = ctrl.activeInningsIndex;
       _isLoading = false;
     });
+    _loadCompareData(match);
   }
 
   Future<void> _persistState() async {
@@ -138,6 +145,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
       );
       if (mounted && refreshed != null) {
         setState(() => _match = refreshed);
+        _loadCompareData(refreshed);
       }
     } else {
       await DatabaseHelper.instance.saveMatchLiveState(widget.matchId, jsonStr);
@@ -2790,14 +2798,8 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
           child: switch (_infoSubTabIndex) {
             0 => _buildMatchInfoSubTab(match),
             1 => _buildMatchSquadSubTab(match),
-            2 => _buildPlaceholderTab(
-              'Team Comparison',
-              'Overall stats comparison between ${match.teamAName} and ${match.teamBName} unlocks in Phase 06 (Stats).',
-            ),
-            _ => _buildPlaceholderTab(
-              'Head to Head',
-              'Direct Head-to-Head history between ${match.teamAName} and ${match.teamBName} unlocks in Phase 06 (Stats).',
-            ),
+            2 => _buildCompareSubTab(match, isHeadToHead: false),
+            _ => _buildCompareSubTab(match, isHeadToHead: true),
           },
         ),
       ],
@@ -2852,6 +2854,101 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _loadCompareData(CricketMatch match) async {
+    setState(() => _loadingCompare = true);
+    try {
+      final fmt = _compareAllFormats ? null : match.format;
+      final overall = await StatsRepository.loadTeamComparison(
+        teamAId: match.teamAId,
+        teamAName: match.teamAName,
+        teamAShort: match.teamAShortName,
+        teamBId: match.teamBId,
+        teamBName: match.teamBName,
+        teamBShort: match.teamBShortName,
+        headToHeadOnly: false,
+        format: fmt,
+      );
+      final h2h = await StatsRepository.loadTeamComparison(
+        teamAId: match.teamAId,
+        teamAName: match.teamAName,
+        teamAShort: match.teamAShortName,
+        teamBId: match.teamBId,
+        teamBName: match.teamBName,
+        teamBShort: match.teamBShortName,
+        headToHeadOnly: true,
+        format: fmt,
+      );
+      if (!mounted) return;
+      setState(() {
+        _overallCompare = overall;
+        _h2hCompare = h2h;
+      });
+    } finally {
+      if (mounted) setState(() => _loadingCompare = false);
+    }
+  }
+
+  Widget _buildCompareSubTab(CricketMatch match, {required bool isHeadToHead}) {
+    final data = isHeadToHead ? _h2hCompare : _overallCompare;
+    final formatOnlyLabel = '${match.format.label} Only';
+
+    Widget scopePill(String label, bool allFormats) {
+      final selected = _compareAllFormats == allFormats;
+      return GestureDetector(
+        onTap: () {
+          if (_compareAllFormats == allFormats) return;
+          setState(() => _compareAllFormats = allFormats);
+          _loadCompareData(match);
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.gold : AppColors.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected ? AppColors.gold : AppColors.goldBorder,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selected ? Colors.black : AppColors.textPrimary,
+              fontSize: 11.5,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            scopePill(formatOnlyLabel, false),
+            const SizedBox(width: 10),
+            scopePill('All Formats', true),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_loadingCompare || data == null)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else
+          TeamComparisonWidget(
+            data: data,
+            emptyMessage: isHeadToHead
+                ? '${match.teamAName} and ${match.teamBName} have no completed ${_compareAllFormats ? '' : '${match.format.label} '}head-to-head matches yet.'
+                : 'No completed ${_compareAllFormats ? '' : '${match.format.label} '}matches recorded yet for these teams.',
+          ),
+      ],
     );
   }
 

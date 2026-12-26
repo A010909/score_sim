@@ -1,17 +1,22 @@
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../models/match.dart';
 import '../database/database_helper.dart';
+import '../engine/stats_repository.dart';
+import '../models/match.dart';
 import '../models/player.dart';
 import '../models/team.dart';
 import '../theme/app_colors.dart';
 import '../wheel/wheel_selector.dart';
 import '../widgets/player_avatar.dart';
+import '../widgets/side_scroll_stats_view.dart';
+import '../widgets/team_comparison_widget.dart';
 import 'edit_player_screen.dart';
+import 'live_match_screen.dart';
 import 'team_settings_screen.dart';
+import 'tournament_detail_screen.dart';
 
 class TeamDetailScreen extends StatefulWidget {
   final Team team;
@@ -34,8 +39,34 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
 
   late Team _team;
   int _selectedTabIndex = 0;
+
+  // Squad & Overview Data
   List<TeamPlayer> _squad = [];
+  PlayerQuickStatsMap _playerQuickStats = {};
   List<CricketMatch> _scheduledMatches = [];
+  TeamWinLossSummary _winLossRecent = const TeamWinLossSummary();
+  TeamWinLossSummary _winLossAll = const TeamWinLossSummary();
+  List<TeamTopPerformer> _topPerfRecent = [];
+  List<TeamTopPerformer> _topPerfAll = [];
+
+  // Matches & Tournaments Tabs
+  List<TeamMatchHistoryItem> _matchHistory = [];
+  List<TeamTournamentRecord> _tournamentRecords = [];
+
+  // Statistics Tab
+  CricketFormat? _statsFormat; // null = All Formats
+  int? _statsYear; // null = All Time
+  List<int> _availableYears = [];
+  List<StatLeaderboard> _teamStatsBoards = [];
+  bool _loadingTeamStats = false;
+
+  // Compare Tab
+  List<Team> _councilOpponents = [];
+  Team? _selectedOpponent;
+  bool _compareHeadToHead = false;
+  CricketFormat? _compareFormat; // null = All Formats
+  TeamComparisonData? _compareData;
+  bool _loadingCompare = false;
 
   // Toggle states for Overview cards
   bool _winLossRecent20 = true;
@@ -45,20 +76,132 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
   void initState() {
     super.initState();
     _team = widget.team;
-    _loadSquad();
+    _loadAllTeamData();
   }
 
-  Future<void> _loadSquad() async {
+  Future<void> _loadAllTeamData() async {
     if (_team.id == null) return;
-    final squad = await DatabaseHelper.instance.getTeamPlayers(_team.id!);
-    final scheduled = await DatabaseHelper.instance.getScheduledMatchesByTeam(
-      _team.id!,
-    );
-    if (mounted) {
+    final teamId = _team.id!;
+
+    try {
+      final squad = await DatabaseHelper.instance.getTeamPlayers(teamId);
+      final quickStats = await StatsRepository.loadTeamPlayerQuickStats(teamId);
+      final scheduled = await DatabaseHelper.instance.getScheduledMatchesByTeam(
+        teamId,
+      );
+      final wlRecent = await StatsRepository.loadTeamWinLoss(
+        teamId,
+        recentLimit: 20,
+      );
+      final wlAll = await StatsRepository.loadTeamWinLoss(teamId);
+      final tpRecent = await StatsRepository.loadTeamTopPerformers(
+        teamId,
+        recentMatchesLimit: 5,
+      );
+      final tpAll = await StatsRepository.loadTeamTopPerformers(teamId);
+      final history = await StatsRepository.loadTeamMatchHistory(teamId);
+      final tournaments = await StatsRepository.loadTeamTournaments(teamId);
+      final years = await StatsRepository.loadTeamAvailableYears(teamId);
+      final councilTeams = await DatabaseHelper.instance.getTeamsByCouncil(
+        _team.councilId,
+      );
+      final opponents = councilTeams.where((t) => t.id != teamId).toList();
+
+      Team? resolvedOpp = _selectedOpponent;
+      if (resolvedOpp == null ||
+          !opponents.any((o) => o.id == resolvedOpp?.id)) {
+        resolvedOpp = opponents.isNotEmpty ? opponents.first : null;
+      }
+
+      final boards = await StatsRepository.loadPlayerLeaderboards(
+        StatsFilter(
+          scope: StatsScope.team,
+          councilId: _team.councilId,
+          teamId: teamId,
+          format: _statsFormat,
+          year: _statsYear,
+        ),
+      );
+
+      TeamComparisonData? cmp;
+      if (resolvedOpp != null && resolvedOpp.id != null) {
+        cmp = await StatsRepository.loadTeamComparison(
+          teamAId: teamId,
+          teamAName: _team.name,
+          teamAShort: _team.shortName,
+          teamBId: resolvedOpp.id!,
+          teamBName: resolvedOpp.name,
+          teamBShort: resolvedOpp.shortName,
+          headToHeadOnly: _compareHeadToHead,
+          format: _compareFormat,
+        );
+      }
+
+      if (!mounted) return;
       setState(() {
         _squad = squad;
+        _playerQuickStats = quickStats;
         _scheduledMatches = scheduled;
+        _winLossRecent = wlRecent;
+        _winLossAll = wlAll;
+        _topPerfRecent = tpRecent;
+        _topPerfAll = tpAll;
+        _matchHistory = history;
+        _tournamentRecords = tournaments;
+        _availableYears = years;
+        if (_statsYear != null && !years.contains(_statsYear)) {
+          _statsYear = null;
+        }
+        _teamStatsBoards = boards;
+        _councilOpponents = opponents;
+        _selectedOpponent = resolvedOpp;
+        _compareData = cmp;
       });
+    } catch (e, st) {
+      debugPrint('TeamDetailScreen._loadAllTeamData error: $e\n$st');
+    }
+  }
+
+  Future<void> _reloadTeamStats() async {
+    if (_team.id == null) return;
+    setState(() => _loadingTeamStats = true);
+    try {
+      final boards = await StatsRepository.loadPlayerLeaderboards(
+        StatsFilter(
+          scope: StatsScope.team,
+          councilId: _team.councilId,
+          teamId: _team.id,
+          format: _statsFormat,
+          year: _statsYear,
+        ),
+      );
+      if (mounted) setState(() => _teamStatsBoards = boards);
+    } finally {
+      if (mounted) setState(() => _loadingTeamStats = false);
+    }
+  }
+
+  Future<void> _reloadCompare() async {
+    final opp = _selectedOpponent;
+    if (_team.id == null || opp == null || opp.id == null) {
+      setState(() => _compareData = null);
+      return;
+    }
+    setState(() => _loadingCompare = true);
+    try {
+      final cmp = await StatsRepository.loadTeamComparison(
+        teamAId: _team.id!,
+        teamAName: _team.name,
+        teamAShort: _team.shortName,
+        teamBId: opp.id!,
+        teamBName: opp.name,
+        teamBShort: opp.shortName,
+        headToHeadOnly: _compareHeadToHead,
+        format: _compareFormat,
+      );
+      if (mounted) setState(() => _compareData = cmp);
+    } finally {
+      if (mounted) setState(() => _loadingCompare = false);
     }
   }
 
@@ -85,6 +228,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
       Navigator.pop(context, 'deleted');
     } else if (result is Team) {
       setState(() => _team = result);
+      _loadAllTeamData();
     }
   }
 
@@ -149,7 +293,6 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                     const SizedBox(height: 18),
 
                     if (isCreateNew) ...[
-                      // Optional Photo Picker
                       Center(
                         child: GestureDetector(
                           onTap: () async {
@@ -334,7 +477,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                           }
 
                           if (context.mounted) Navigator.pop(context);
-                          _loadSquad();
+                          _loadAllTeamData();
                         },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.gold,
@@ -350,7 +493,6 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                         ),
                       ),
                     ] else ...[
-                      // ADD BY GLOBAL PLAYER ID
                       TextField(
                         controller: idController,
                         keyboardType: TextInputType.number,
@@ -402,7 +544,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                           }
 
                           if (context.mounted) Navigator.pop(context);
-                          _loadSquad();
+                          _loadAllTeamData();
                         },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.gold,
@@ -429,12 +571,13 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
   }
 
   // ===========================================================================
-  // PLAYER QUICK-ACTION CARD (Popup on same page)
+  // PLAYER QUICK-ACTION CARD (Live Team-Scoped M / R / W)
   // ===========================================================================
   void _openPlayerQuickCard(TeamPlayer tp) {
     bool isC = tp.isCaptain;
     bool isVC = tp.isViceCaptain;
     bool isWK = tp.isWicketKeeper;
+    final stats = _playerQuickStats[tp.player.id] ?? const PlayerQuickStats();
 
     showDialog(
       context: context,
@@ -457,7 +600,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                     currentlyActive: active,
                   );
                   onLocalToggle();
-                  _loadSquad();
+                  _loadAllTeamData();
                 },
                 child: Container(
                   width: 38,
@@ -494,7 +637,6 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Top Row: Avatar + Name + Edit + Remove from Team
                     Row(
                       children: [
                         PlayerAvatar(
@@ -542,7 +684,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                                     EditPlayerScreen(player: tp.player),
                               ),
                             );
-                            _loadSquad();
+                            _loadAllTeamData();
                           },
                         ),
                         IconButton(
@@ -587,7 +729,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                               if (dialogContext.mounted) {
                                 Navigator.pop(dialogContext);
                               }
-                              _loadSquad();
+                              _loadAllTeamData();
                             }
                           },
                         ),
@@ -601,19 +743,32 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                     ),
                     const SizedBox(height: 14),
 
-                    // Basic Stats Row (Matches / Runs / Wickets)
-                    const Row(
+                    // Live Team-Scoped Stats Row (All Formats Combined)
+                    Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
-                        _QuickStatCol(label: 'Matches', value: '0'),
-                        _QuickStatCol(label: 'Runs', value: '0'),
-                        _QuickStatCol(label: 'Wickets', value: '0'),
+                        _QuickStatCol(
+                          label: 'Matches',
+                          value: '${stats.matches}',
+                        ),
+                        _QuickStatCol(label: 'Runs', value: '${stats.runs}'),
+                        _QuickStatCol(
+                          label: 'Wickets',
+                          value: '${stats.wickets}',
+                        ),
                       ],
                     ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'For ${_team.shortName} (All Formats)',
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 10.5,
+                      ),
+                    ),
 
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 16),
 
-                    // Bottom Row: C / VC / WK Toggles + View Profile
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -650,7 +805,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                             ScaffoldMessenger.of(this.context).showSnackBar(
                               SnackBar(
                                 content: Text(
-                                  '${tp.player.name} — Career Profile coming next!',
+                                  '${tp.player.name} — Career Profile unlocks in P6-T4!',
                                 ),
                                 duration: const Duration(seconds: 1),
                               ),
@@ -688,7 +843,446 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
   }
 
   // ===========================================================================
-  // PLAYERS TAB UI
+  // TAB 1: TEAM OVERVIEW (Live Win/Loss Ratio + Top Performers + Scheduled)
+  // ===========================================================================
+  Widget _buildOverviewTab() {
+    final wl = _winLossRecent20 ? _winLossRecent : _winLossAll;
+    final topPerformers = _topPerfRecent5 ? _topPerfRecent : _topPerfAll;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Team Identity Card
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.goldBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    _buildTeamLogo(),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _team.name,
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Captain: $_captainName',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Vice Captain: $_viceCaptainName',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Divider(
+                  color: AppColors.gold.withValues(alpha: 0.2),
+                  height: 1,
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Team ID: $_teamCode',
+                      style: const TextStyle(
+                        color: AppColors.gold,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: _openSettings,
+                      icon: const Icon(Icons.settings, color: AppColors.gold),
+                      tooltip: 'Team Settings',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          // 2. Win / Loss Ratio Section (Live)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Win Loss Ratio',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              _buildSegmentedToggle(
+                leftLabel: 'Recent 20',
+                rightLabel: 'All Time',
+                isLeftSelected: _winLossRecent20,
+                onChanged: (val) => setState(() => _winLossRecent20 = val),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.goldBorder),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Won - ${wl.winPct.toStringAsFixed(1)}%',
+                      style: const TextStyle(
+                        color: AppColors.gold,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      'Loss - ${wl.lossPct.toStringAsFixed(1)}%',
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    height: 14,
+                    width: double.infinity,
+                    child: wl.matches == 0
+                        ? Container(color: AppColors.surfaceElevated)
+                        : Row(
+                            children: [
+                              if (wl.won > 0)
+                                Expanded(
+                                  flex: wl.won,
+                                  child: Container(color: AppColors.gold),
+                                ),
+                              if (wl.tiedOrNr > 0)
+                                Expanded(
+                                  flex: wl.tiedOrNr,
+                                  child: Container(
+                                    color: AppColors.champagne.withValues(
+                                      alpha: 0.45,
+                                    ),
+                                  ),
+                                ),
+                              if (wl.lost > 0)
+                                Expanded(
+                                  flex: wl.lost,
+                                  child: Container(
+                                    color: AppColors.danger.withValues(
+                                      alpha: 0.65,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Matches - ${wl.matches}   •   Won - ${wl.won}   •   Lost - ${wl.lost}${wl.tiedOrNr > 0 ? '   •   T/NR - ${wl.tiedOrNr}' : ''}',
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          // 3. Top Performers Section (Live Tier-3 Team Stars + Podium Cards)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Top Performers',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              _buildSegmentedToggle(
+                leftLabel: 'Recent 5',
+                rightLabel: 'All Time',
+                isLeftSelected: _topPerfRecent5,
+                onChanged: (val) => setState(() => _topPerfRecent5 = val),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (topPerformers.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.goldBorder),
+              ),
+              child: const Text(
+                'No top performers yet.\nFinish matches to generate player ratings.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 13,
+                  height: 1.5,
+                ),
+              ),
+            )
+          else
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.goldBorder),
+              ),
+              child: Column(
+                children: topPerformers.asMap().entries.map((entry) {
+                  final rank = entry.key + 1;
+                  final p = entry.value;
+                  final medalColor = switch (rank) {
+                    1 => AppColors.gold,
+                    2 => AppColors.silver,
+                    3 => AppColors.bronze,
+                    _ => null,
+                  };
+                  final isPodium = medalColor != null;
+
+                  final content = Row(
+                    children: [
+                      SizedBox(
+                        width: 24,
+                        child: Text(
+                          '$rank',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: medalColor ?? AppColors.textMuted,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      PlayerAvatar(
+                        photoPath: p.photoPath,
+                        jerseyNumber: p.jerseyNumber,
+                        size: 36,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              p.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: isPodium
+                                    ? FontWeight.bold
+                                    : FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              '${p.matches}M  •  ${p.runs}R  •  ${p.wickets}W',
+                              style: const TextStyle(
+                                color: AppColors.textMuted,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            p.starScore.toStringAsFixed(0),
+                            style: TextStyle(
+                              color: medalColor ?? AppColors.gold,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const Text(
+                            'RATING',
+                            style: TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+
+                  if (isPodium) {
+                    return Container(
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            medalColor.withValues(alpha: 0.16),
+                            AppColors.surfaceElevated,
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: medalColor.withValues(alpha: 0.7),
+                          width: 1.1,
+                        ),
+                      ),
+                      child: content,
+                    );
+                  }
+
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 8,
+                    ),
+                    child: content,
+                  );
+                }).toList(),
+              ),
+            ),
+
+          const SizedBox(height: 20),
+
+          // 4. Scheduled Matches Section
+          const Text(
+            'Scheduled Matches',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (_scheduledMatches.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.goldBorder),
+              ),
+              child: const Text(
+                'No scheduled matches yet.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+              ),
+            )
+          else
+            ..._scheduledMatches.map((match) {
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.goldBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${match.matchTitle} • ${match.format.label}',
+                          style: const TextStyle(
+                            color: AppColors.gold,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          '${match.year}',
+                          style: const TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${match.teamAName}  vs  ${match.teamBName}',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // TAB 2: PLAYERS (Live Team-Scoped M • R • W)
   // ===========================================================================
   Widget _buildPlayersTab() {
     final batters = _squad
@@ -706,7 +1300,6 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
 
     return Column(
       children: [
-        // Top Action Bar: Add Player + Squad Count
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: Row(
@@ -742,7 +1335,6 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
             ],
           ),
         ),
-
         Expanded(
           child: _squad.isEmpty
               ? const Center(
@@ -810,6 +1402,8 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
           if (tp.isCaptain) tags.add('C');
           if (tp.isViceCaptain) tags.add('VC');
           if (tp.isWicketKeeper) tags.add('WK');
+          final qs =
+              _playerQuickStats[tp.player.id] ?? const PlayerQuickStats();
 
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -875,12 +1469,14 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                         ],
                       ),
                     ),
-                    const Text(
-                      '0   •   0   •   0',
+                    Text(
+                      '${qs.matches}   •   ${qs.runs}   •   ${qs.wickets}',
                       style: TextStyle(
-                        color: AppColors.textMuted,
+                        color: qs.matches > 0
+                            ? AppColors.champagne
+                            : AppColors.textMuted,
                         fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ],
@@ -894,7 +1490,610 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
   }
 
   // ===========================================================================
-  // TEAM OVERVIEW TAB & SHARED WIDGETS
+  // TAB 3: MATCHES (Live & Finalized Match History)
+  // ===========================================================================
+  Widget _buildSmallLogo(String? logoPath, String shortName) {
+    final hasFile = logoPath != null && File(logoPath).existsSync();
+    return Container(
+      width: 28,
+      height: 28,
+      decoration: BoxDecoration(
+        color: AppColors.surfaceElevated,
+        shape: BoxShape.circle,
+        border: Border.all(color: AppColors.goldBorder, width: 1.2),
+      ),
+      clipBehavior: Clip.antiAlias,
+      alignment: Alignment.center,
+      child: hasFile
+          ? Image.file(File(logoPath), fit: BoxFit.cover, width: 28, height: 28)
+          : Text(
+              shortName,
+              style: const TextStyle(
+                color: AppColors.gold,
+                fontSize: 8.5,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+    );
+  }
+
+  Widget _buildMatchesTab() {
+    if (_matchHistory.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            'No matches played by this team yet.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.textMuted, fontSize: 14),
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
+      itemCount: _matchHistory.length,
+      separatorBuilder: (_, index) => const SizedBox(height: 12),
+      itemBuilder: (context, index) {
+        final item = _matchHistory[index];
+        final m = item.match;
+        final isWin =
+            m.status == MatchStatus.completed && m.winnerTeamId == _team.id;
+        final isLoss =
+            m.status == MatchStatus.completed &&
+            m.winnerTeamId != null &&
+            m.winnerTeamId != _team.id;
+
+        final badgeText = m.isOngoing
+            ? 'LIVE'
+            : (isWin
+                  ? 'WON'
+                  : (isLoss ? 'LOST' : m.status.label.toUpperCase()));
+        final badgeColor = m.isOngoing || isWin
+            ? AppColors.gold
+            : (isLoss ? AppColors.danger : AppColors.textMuted);
+
+        return InkWell(
+          onTap: () async {
+            if (m.id == null) return;
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => LiveMatchScreen(
+                  matchId: m.id!,
+                  tournament: item.edition,
+                  councilName: item.councilName,
+                ),
+              ),
+            );
+            _loadAllTeamData();
+          },
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: m.isOngoing ? AppColors.gold : AppColors.goldBorder,
+                width: m.isOngoing ? 1.4 : 1.0,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${item.edition.name} • ${m.matchTitle} • ${m.format.label}, ${m.year}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      badgeText,
+                      style: TextStyle(
+                        color: badgeColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    _buildSmallLogo(m.teamALogoPath, m.teamAShortName),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        m.teamAName.toUpperCase(),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: m.teamAId == _team.id
+                              ? AppColors.gold
+                              : AppColors.textPrimary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      m.teamAScoreSummary ?? 'Yet to bat',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    _buildSmallLogo(m.teamBLogoPath, m.teamBShortName),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        m.teamBName.toUpperCase(),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: m.teamBId == _team.id
+                              ? AppColors.gold
+                              : AppColors.textPrimary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      m.teamBScoreSummary ?? 'Yet to bat',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  m.resultSummary ??
+                      (m.tossSummary.isNotEmpty
+                          ? m.tossSummary
+                          : m.status.label),
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    color: AppColors.champagne,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // ===========================================================================
+  // TAB 4: TOURNAMENTS (Editions Entered + Champion Badge & Record)
+  // ===========================================================================
+  Widget _buildTournamentsTab() {
+    if (_tournamentRecords.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            'This team has not joined any tournaments yet.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.textMuted, fontSize: 14),
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
+      itemCount: _tournamentRecords.length,
+      separatorBuilder: (_, index) => const SizedBox(height: 12),
+      itemBuilder: (context, index) {
+        final rec = _tournamentRecords[index];
+        final ed = rec.edition;
+
+        return InkWell(
+          onTap: () async {
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => TournamentDetailScreen(
+                  tournament: ed,
+                  council: rec.council,
+                ),
+              ),
+            );
+            _loadAllTeamData();
+          },
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              gradient: rec.isChampion
+                  ? LinearGradient(
+                      colors: [
+                        AppColors.gold.withValues(alpha: 0.16),
+                        AppColors.surface,
+                      ],
+                    )
+                  : null,
+              color: rec.isChampion ? null : AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: rec.isChampion ? AppColors.gold : AppColors.goldBorder,
+                width: rec.isChampion ? 1.4 : 1.0,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${ed.name} • Season ${ed.seasonNumber}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (rec.isChampion)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.gold,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.emoji_events,
+                              size: 13,
+                              color: Colors.black,
+                            ),
+                            SizedBox(width: 4),
+                            Text(
+                              'CHAMPION',
+                              style: TextStyle(
+                                color: Colors.black,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      Text(
+                        ed.status.label,
+                        style: TextStyle(
+                          color: ed.isOngoing
+                              ? AppColors.gold
+                              : AppColors.textMuted,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Year ${ed.year}  •  M: ${rec.matches}  •  W: ${rec.won}  •  L: ${rec.lost}${rec.noResult > 0 ? '  •  T/NR: ${rec.noResult}' : ''}',
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+                if (ed.isCompleted &&
+                    !rec.isChampion &&
+                    ed.winnerTeamName != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Winner: ${ed.winnerTeamName}',
+                    style: const TextStyle(
+                      color: AppColors.champagne,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // ===========================================================================
+  // TAB 5: STATISTICS (Team-Scoped Side-Scrollable Leaderboards)
+  // ===========================================================================
+  Widget _buildStatisticsTab() {
+    Widget fmtPill(String label, CricketFormat? fmt) {
+      final selected = _statsFormat == fmt;
+      return GestureDetector(
+        onTap: () {
+          if (_statsFormat == fmt) return;
+          setState(() => _statsFormat = fmt);
+          _reloadTeamStats();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.gold : AppColors.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected ? AppColors.gold : AppColors.goldBorder,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selected ? Colors.black : AppColors.textPrimary,
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+          child: Row(
+            children: [
+              fmtPill('All', null),
+              const SizedBox(width: 6),
+              fmtPill('T20', CricketFormat.t20),
+              const SizedBox(width: 6),
+              fmtPill('ODI', CricketFormat.odi),
+              const SizedBox(width: 6),
+              fmtPill('Test', CricketFormat.test),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.goldBorder),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<int?>(
+                    value: _statsYear,
+                    dropdownColor: AppColors.surface,
+                    icon: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: AppColors.gold,
+                      size: 18,
+                    ),
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    items: [
+                      const DropdownMenuItem<int?>(
+                        value: null,
+                        child: Text('All Time'),
+                      ),
+                      ..._availableYears.map(
+                        (y) =>
+                            DropdownMenuItem<int?>(value: y, child: Text('$y')),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      if (val == _statsYear) return;
+                      setState(() => _statsYear = val);
+                      _reloadTeamStats();
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _loadingTeamStats
+              ? const Center(child: CircularProgressIndicator())
+              : SideScrollStatsView(
+                  key: ValueKey(
+                    'team_stats_${_statsFormat?.name ?? 'all'}_${_statsYear ?? 'all'}',
+                  ),
+                  leaderboards: _teamStatsBoards,
+                  onEntryTap: (entry) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          '${entry.name} — Player Career Profile unlocks in P6-T4!',
+                        ),
+                        duration: const Duration(seconds: 1),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // TAB 6: COMPARE (Opponent Selector + Overall / H2H + Format Filter)
+  // ===========================================================================
+  Widget _buildCompareTab() {
+    if (_councilOpponents.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 32),
+          child: Text(
+            'Create at least one more team in this council to compare stats.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.textMuted, fontSize: 14),
+          ),
+        ),
+      );
+    }
+
+    Widget fmtPill(String label, CricketFormat? fmt) {
+      final selected = _compareFormat == fmt;
+      return GestureDetector(
+        onTap: () {
+          if (_compareFormat == fmt) return;
+          setState(() => _compareFormat = fmt);
+          _reloadCompare();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.gold : AppColors.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected ? AppColors.gold : AppColors.goldBorder,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selected ? Colors.black : AppColors.textPrimary,
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+      children: [
+        // Opponent Picker Card
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.goldBorder),
+          ),
+          child: Row(
+            children: [
+              const Text(
+                'VS',
+                style: TextStyle(
+                  color: AppColors.gold,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<int>(
+                    value: _selectedOpponent?.id,
+                    isExpanded: true,
+                    dropdownColor: AppColors.surface,
+                    icon: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: AppColors.gold,
+                    ),
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    items: _councilOpponents.map((t) {
+                      return DropdownMenuItem<int>(
+                        value: t.id,
+                        child: Text(t.name),
+                      );
+                    }).toList(),
+                    onChanged: (id) {
+                      if (id == null) return;
+                      final found = _councilOpponents.firstWhere(
+                        (t) => t.id == id,
+                      );
+                      setState(() => _selectedOpponent = found);
+                      _reloadCompare();
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // Overall vs Head-to-Head + Format Filter Row
+        Row(
+          children: [
+            _buildSegmentedToggle(
+              leftLabel: 'Overall',
+              rightLabel: 'Head to Head',
+              isLeftSelected: !_compareHeadToHead,
+              onChanged: (isOverall) {
+                setState(() => _compareHeadToHead = !isOverall);
+                _reloadCompare();
+              },
+            ),
+            const Spacer(),
+            fmtPill('All', null),
+            const SizedBox(width: 5),
+            fmtPill('T20', CricketFormat.t20),
+            const SizedBox(width: 5),
+            fmtPill('ODI', CricketFormat.odi),
+            const SizedBox(width: 5),
+            fmtPill('Test', CricketFormat.test),
+          ],
+        ),
+
+        const SizedBox(height: 14),
+
+        if (_loadingCompare)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_compareData != null)
+          TeamComparisonWidget(
+            data: _compareData!,
+            emptyMessage: _compareHeadToHead
+                ? '${_team.name} and ${_selectedOpponent?.name ?? ''} have not played each other yet in this format.'
+                : 'No finalized matches recorded yet in this format.',
+          ),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // SHARED WIDGETS
   // ===========================================================================
   Widget _buildTeamLogo() {
     final hasFile =
@@ -1022,289 +2221,6 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
     );
   }
 
-  Widget _buildOverviewTab() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 1. Team Identity Card
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.goldBorder),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    _buildTeamLogo(),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _team.name,
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Captain: $_captainName',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Vice Captain: $_viceCaptainName',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Divider(
-                  color: AppColors.gold.withValues(alpha: 0.2),
-                  height: 1,
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Team ID: $_teamCode',
-                      style: const TextStyle(
-                        color: AppColors.gold,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: _openSettings,
-                      icon: const Icon(Icons.settings, color: AppColors.gold),
-                      tooltip: 'Team Settings',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // 2. Win / Loss Ratio Section
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Win Loss Ratio',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              _buildSegmentedToggle(
-                leftLabel: 'Recent 20',
-                rightLabel: 'All Time',
-                isLeftSelected: _winLossRecent20,
-                onChanged: (val) => setState(() => _winLossRecent20 = val),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.goldBorder),
-            ),
-            child: Column(
-              children: [
-                const Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Won - 0.0%',
-                      style: TextStyle(
-                        color: AppColors.gold,
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      'Loss - 0.0%',
-                      style: TextStyle(
-                        color: AppColors.textMuted,
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    height: 14,
-                    width: double.infinity,
-                    color: AppColors.surfaceElevated,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  'Matches - 0   •   Won - 0   •   Lost - 0',
-                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // 3. Top Performers Section
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Top Performers',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              _buildSegmentedToggle(
-                leftLabel: 'Recent 5',
-                rightLabel: 'All Time',
-                isLeftSelected: _topPerfRecent5,
-                onChanged: (val) => setState(() => _topPerfRecent5 = val),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.goldBorder),
-            ),
-            child: const Text(
-              'No top performers yet.\nPlay matches to generate player ratings.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppColors.textMuted,
-                fontSize: 13,
-                height: 1.5,
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // 4. Scheduled Matches Section
-          // 4. Scheduled Matches Section
-          const Text(
-            'Scheduled Matches',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 10),
-          if (_scheduledMatches.isEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.goldBorder),
-              ),
-              child: const Text(
-                'No scheduled matches yet.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.textMuted, fontSize: 13),
-              ),
-            )
-          else
-            ..._scheduledMatches.map((match) {
-              return Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppColors.goldBorder),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '${match.matchTitle} • ${match.format.label}',
-                          style: const TextStyle(
-                            color: AppColors.gold,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text(
-                          '${match.year}',
-                          style: const TextStyle(
-                            color: AppColors.textMuted,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '${match.teamAName}  vs  ${match.teamBName}',
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPlaceholderTab(String title) {
-    return Center(
-      child: Text(
-        '$title — coming next!',
-        style: const TextStyle(color: AppColors.textMuted, fontSize: 15),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1323,7 +2239,10 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
             child: switch (_selectedTabIndex) {
               0 => _buildOverviewTab(),
               1 => _buildPlayersTab(),
-              _ => _buildPlaceholderTab(_tabs[_selectedTabIndex]),
+              2 => _buildMatchesTab(),
+              3 => _buildTournamentsTab(),
+              4 => _buildStatisticsTab(),
+              _ => _buildCompareTab(),
             },
           ),
         ],
