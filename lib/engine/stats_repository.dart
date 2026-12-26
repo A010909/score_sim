@@ -291,6 +291,8 @@ class _PlayerAgg {
   int potmCount = 0;
   double totalMatchRating = 0.0;
   double totalPottRating = 0.0;
+  double yearBatRating = 0.0;
+  double yearBowlRating = 0.0;
   double bestMatchRating = -999.0;
   String bestMatchPerf = '';
   String bestMatchOpp = '';
@@ -633,6 +635,33 @@ class StatsRepository {
               : perfParts.join(' & ');
           agg.bestMatchOpp = oppShort;
         }
+      }
+
+      final mFmt = CricketFormat.fromString(
+        (r['match_format'] as String?) ?? 't20',
+      );
+      final splitBreakdown = RatingEngine.calculateMatchRating(
+        format: mFmt,
+        didBat: didBat,
+        runs: runs,
+        ballsFaced: ballsFaced,
+        fours: fours,
+        sixes: sixes,
+        isOut: didBat && !isNotOut,
+        ballsBowled: ballsBowled,
+        maidens: maidens,
+        runsConceded: runsConceded,
+        wickets: wickets,
+        catches: catches,
+        stumpings: stumpings,
+        runOuts: runOuts,
+      );
+      final stMult = RatingEngine.stageMultiplier(stage);
+      if (didBat) {
+        agg.yearBatRating += splitBreakdown.battingPoints * stMult;
+      }
+      if (ballsBowled > 0) {
+        agg.yearBowlRating += splitBreakdown.bowlingPoints * stMult;
       }
     }
 
@@ -1453,12 +1482,83 @@ class StatsRepository {
     // --- RANKINGS / RATINGS (Pinned at the End) ---
     if (filter.scope == StatsScope.council && filter.councilId != null) {
       final ratingFmt = filter.format ?? CricketFormat.t20;
-      boards.addAll(
-        await _loadCouncilPlayerRankings(
-          councilId: filter.councilId!,
-          format: ratingFmt,
-        ),
-      );
+      if (filter.year == null) {
+        boards.addAll(
+          await _loadCouncilPlayerRankings(
+            councilId: filter.councilId!,
+            format: ratingFmt,
+          ),
+        );
+      } else {
+        boards.addAll([
+          StatLeaderboard(
+            id: 'year_mvp_rating',
+            title: 'Year MVP Rating',
+            category: 'Rankings',
+            col1Label: 'MVP',
+            col2Label: 'Mat',
+            col3Label: 'Avg',
+            cutoffNote:
+                '${filter.year} ${ratingFmt.label} Overall Impact (Cricketer of the Year race)',
+            entries: top100(
+              players,
+              (a, b) => b.totalPottRating.compareTo(a.totalPottRating),
+              (p) => pEntry(
+                p,
+                p.totalPottRating.toStringAsFixed(0),
+                '${p.matches}',
+                p.avgMatchRating.toStringAsFixed(1),
+              ),
+            ),
+          ),
+          StatLeaderboard(
+            id: 'year_bat_rating',
+            title: 'Year Batting Rating',
+            category: 'Rankings',
+            col1Label: 'Rating',
+            col2Label: 'Inn',
+            col3Label: 'Runs',
+            cutoffNote:
+                '${filter.year} ${ratingFmt.label} Batting Impact (Batter of the Year race)',
+            entries: top100(
+              players.where((p) => p.batInnings > 0).toList(),
+              (a, b) {
+                final c = b.yearBatRating.compareTo(a.yearBatRating);
+                return c != 0 ? c : b.runs.compareTo(a.runs);
+              },
+              (p) => pEntry(
+                p,
+                p.yearBatRating.toStringAsFixed(0),
+                '${p.batInnings}',
+                '${p.runs}',
+              ),
+            ),
+          ),
+          StatLeaderboard(
+            id: 'year_bowl_rating',
+            title: 'Year Bowling Rating',
+            category: 'Rankings',
+            col1Label: 'Rating',
+            col2Label: 'Inn',
+            col3Label: 'Wkts',
+            cutoffNote:
+                '${filter.year} ${ratingFmt.label} Bowling Impact (Bowler of the Year race)',
+            entries: top100(
+              players.where((p) => p.bowlInnings > 0).toList(),
+              (a, b) {
+                final c = b.yearBowlRating.compareTo(a.yearBowlRating);
+                return c != 0 ? c : b.wickets.compareTo(a.wickets);
+              },
+              (p) => pEntry(
+                p,
+                p.yearBowlRating.toStringAsFixed(0),
+                '${p.bowlInnings}',
+                '${p.wickets}',
+              ),
+            ),
+          ),
+        ]);
+      }
     } else if (filter.scope == StatsScope.tournament) {
       boards.add(
         StatLeaderboard(
@@ -2467,20 +2567,23 @@ class StatsRepository {
     );
 
     // --- TEAM RANKINGS (Pinned at the End) ---
-    if (filter.councilId != null) {
-      final ratingFmt = filter.format ?? CricketFormat.t20;
+    // --- TEAM RANKINGS (Pinned at the End) ---
+    final ratingFmt = filter.format ?? CricketFormat.t20;
+    if (filter.scope == StatsScope.council &&
+        filter.councilId != null &&
+        filter.year == null) {
       final ratingRows = await db.rawQuery(
         '''
-        SELECT cr.entity_id, cr.rating, cr.peak_rating, cr.matches_counted,
-               t.name, t.short_name, t.logo_path
-        FROM council_ratings cr
-        INNER JOIN teams t ON cr.entity_id = t.id
-        WHERE cr.council_id = ?
-          AND cr.format = ?
-          AND cr.category = 'team'
-        ORDER BY cr.rating DESC
-        LIMIT ?
-      ''',
+      SELECT cr.entity_id, cr.rating, cr.peak_rating, cr.matches_counted,
+             t.name, t.short_name, t.logo_path
+      FROM council_ratings cr
+      INNER JOIN teams t ON cr.entity_id = t.id
+      WHERE cr.council_id = ?
+        AND cr.format = ?
+        AND cr.category = 'team'
+      ORDER BY cr.rating DESC
+      LIMIT ?
+    ''',
         [filter.councilId, ratingFmt.name, maxLeaderboardSize],
       );
 
@@ -2509,8 +2612,43 @@ class StatsRepository {
           col2Label: 'Peak',
           col3Label: 'Mat',
           cutoffNote:
-              'ICC-Style ${ratingFmt.label} Team Rankings (0–1000 scale)',
+              'Official ICC-Style ${ratingFmt.label} Team Rankings (0–1000 • All Stages)',
           entries: teamRankingEntries,
+        ),
+      );
+    } else {
+      double teamPowerScore(_TeamAgg t) {
+        final clampedNrr = t.nrr.clamp(-3.0, 3.0).toDouble();
+        return (t.won * 20.0) +
+            (t.tied * 8.0) +
+            (t.titles * 35.0) +
+            (t.winPct * 0.5) +
+            (clampedNrr * 8.0);
+      }
+
+      final isYearMode =
+          filter.scope == StatsScope.council && filter.year != null;
+      boards.add(
+        StatLeaderboard(
+          id: isYearMode ? 'year_team_rating' : 'tournament_team_rating',
+          title: isYearMode ? 'Year Team Rating' : 'Team Power Rating',
+          category: 'Rankings',
+          col1Label: 'Rating',
+          col2Label: 'Won',
+          col3Label: 'Win%',
+          cutoffNote: isYearMode
+              ? '${filter.year} ${ratingFmt.label} Team Performance (Team of the Year race)'
+              : 'Tournament Team Performance Rating',
+          entries: top100(
+            teams,
+            (a, b) => teamPowerScore(b).compareTo(teamPowerScore(a)),
+            (t) => tEntry(
+              t,
+              teamPowerScore(t).toStringAsFixed(0),
+              '${t.won}',
+              '${t.winPct.toStringAsFixed(0)}%',
+            ),
+          ),
         ),
       );
     }

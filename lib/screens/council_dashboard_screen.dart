@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'council_stats_screen.dart';
 import '../models/council.dart';
 import '../theme/app_colors.dart';
 import 'council_settings_screen.dart';
@@ -196,7 +197,14 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
                 _buildNavCircle(
                   icon: Icons.bar_chart,
                   label: 'Stats',
-                  onTap: () => _showComingSoon('Stats'),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CouncilStatsScreen(council: _council),
+                      ),
+                    );
+                  },
                 ),
                 _buildNavCircle(
                   icon: Icons.info_outline,
