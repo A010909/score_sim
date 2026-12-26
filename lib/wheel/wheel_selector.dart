@@ -12,6 +12,7 @@ class WheelContext {
   final BatterRole strikerRole;
   final int strikerRuns;
   final bool isFreeHit;
+  final bool isSuperOver;
   final WheelPhase phase;
 
   const WheelContext({
@@ -20,6 +21,7 @@ class WheelContext {
     required this.strikerRole,
     required this.strikerRuns,
     this.isFreeHit = false,
+    this.isSuperOver = false,
     this.phase = WheelPhase.delivery,
   });
 
@@ -29,6 +31,7 @@ class WheelContext {
     BatterRole? strikerRole,
     int? strikerRuns,
     bool? isFreeHit,
+    bool? isSuperOver,
     WheelPhase? phase,
   }) {
     return WheelContext(
@@ -37,6 +40,7 @@ class WheelContext {
       strikerRole: strikerRole ?? this.strikerRole,
       strikerRuns: strikerRuns ?? this.strikerRuns,
       isFreeHit: isFreeHit ?? this.isFreeHit,
+      isSuperOver: isSuperOver ?? this.isSuperOver,
       phase: phase ?? this.phase,
     );
   }
@@ -91,26 +95,33 @@ class WheelSelector {
     // Layer 2: Format-specific primary delivery wheel
     return switch (context.format) {
       MatchFormat.t20 => _resolveT20DeliveryWheel(context),
-      MatchFormat.odi => _resolveT20DeliveryWheel(
-        context,
-      ), // Placeholder for future ODI rules
-      MatchFormat.test => _resolveT20DeliveryWheel(
-        context,
-      ), // Placeholder for future Test rules
+      MatchFormat.odi => _resolveT20DeliveryWheel(context),
+      MatchFormat.test => _resolveT20DeliveryWheel(context),
     };
   }
 
   WheelSelection _resolveT20DeliveryWheel(WheelContext context) {
-    // Priority 1: Bowler always gets Bowlers Batting (no upgrades)
+    // Priority 1: Pure bowler stays on Bowlers Batting (realistic even in Super Over)
     if (context.strikerRole == BatterRole.bowler) {
-      return const WheelSelection(
+      return WheelSelection(
         preset: WheelPresets.bowlersBatting,
-        reason: 'Bowler on strike',
+        reason: context.isSuperOver
+            ? 'Super Over • Bowler on strike'
+            : 'Bowler on strike',
         phase: WheelPhase.delivery,
       );
     }
 
-    // Priority 2: Free Hit (batsman)
+    // Priority 2: Super Over (Finisher T20 for batsmen)
+    if (context.isSuperOver) {
+      return WheelSelection(
+        preset: WheelPresets.finisherT20,
+        reason: context.isFreeHit ? 'Super Over • Free Hit' : 'Super Over',
+        phase: WheelPhase.delivery,
+      );
+    }
+
+    // Priority 3: Free Hit (batsman)
     if (context.isFreeHit) {
       return const WheelSelection(
         preset: WheelPresets.finisherT20,
@@ -119,7 +130,7 @@ class WheelSelector {
       );
     }
 
-    // Priority 3: 19th–20th over (any batsman)
+    // Priority 4: 19th–20th over (any batsman)
     if (context.currentOver >= 19) {
       return const WheelSelection(
         preset: WheelPresets.finisherT20,
@@ -128,7 +139,7 @@ class WheelSelector {
       );
     }
 
-    // Priority 4: 18th over (Finisher OR 50+ runs)
+    // Priority 5: 18th over (Finisher OR 50+ runs)
     if (context.currentOver == 18 &&
         (context.strikerRole == BatterRole.finisher ||
             context.strikerRuns >= 50)) {
@@ -142,7 +153,7 @@ class WheelSelector {
       );
     }
 
-    // Priority 5: Default T20 wheel
+    // Priority 6: Default T20 wheel
     return const WheelSelection(
       preset: WheelPresets.balancedT20,
       reason: 'Standard T20 delivery',
@@ -189,14 +200,13 @@ class WheelSelector {
         return SpinTransition(
           effectiveOutcome: WheelOutcome.wide,
           nextPhase: WheelPhase.delivery,
-          nextIsFreeHit: context.isFreeHit, // Free Hit carries over on Wide
+          nextIsFreeHit: context.isFreeHit,
           summary: context.isFreeHit
               ? 'Wide Ball! Free Hit still active'
               : 'Wide Ball',
         );
       }
 
-      // Legal scoring delivery (Dot, 1, 2, 3, 4, 6) clears Free Hit
       return SpinTransition(
         effectiveOutcome: outcome,
         nextPhase: WheelPhase.delivery,
@@ -216,7 +226,6 @@ class WheelSelector {
         );
       }
 
-      // Bowled, LBW, Stumped skip PCO Wheel
       return SpinTransition(
         effectiveOutcome: outcome,
         nextPhase: WheelPhase.delivery,

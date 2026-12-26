@@ -682,16 +682,49 @@ class DatabaseHelper {
     final db = await database;
     final result = await db.rawQuery(
       '''
-      SELECT t.*, et.edition_id, et.qualification_status
-      FROM teams t
-      INNER JOIN edition_teams et ON t.id = et.team_id
-      WHERE et.edition_id = ?
-      ORDER BY t.name ASC
-    ''',
+    SELECT t.*, et.edition_id, et.qualification_status
+    FROM teams t
+    INNER JOIN edition_teams et ON t.id = et.team_id
+    WHERE et.edition_id = ?
+    ORDER BY t.name ASC
+  ''',
       [editionId],
     );
 
-    return result.map((map) => EditionTeam.fromJoinedMap(map)).toList();
+    final statsByTeam = await _computeStandingsMap(
+      db,
+      editionId: editionId,
+      groupId: null,
+    );
+
+    final list = result.map((map) {
+      final base = EditionTeam.fromJoinedMap(map);
+      final s = statsByTeam[base.team.id];
+      if (s == null) return base;
+      return EditionTeam(
+        editionId: base.editionId,
+        team: base.team,
+        qualificationStatus: base.qualificationStatus,
+        matches: s.matches,
+        won: s.won,
+        lost: s.lost,
+        noResult: s.noResult,
+        points: s.points,
+        nrr: s.nrr,
+      );
+    }).toList();
+
+    list.sort((a, b) {
+      final pCmp = b.points.compareTo(a.points);
+      if (pCmp != 0) return pCmp;
+      final nrrCmp = b.nrr.compareTo(a.nrr);
+      if (nrrCmp != 0) return nrrCmp;
+      final wCmp = b.won.compareTo(a.won);
+      if (wCmp != 0) return wCmp;
+      return a.team.name.compareTo(b.team.name);
+    });
+
+    return list;
   }
 
   Future<void> addTeamsToEdition(int editionId, List<int> teamIds) async {
@@ -785,18 +818,47 @@ class DatabaseHelper {
       final groupId = row['id'] as int;
       final teamRows = await db.rawQuery(
         '''
-        SELECT t.*, tgt.group_id, tgt.qualification_status
-        FROM teams t
-        INNER JOIN tournament_group_teams tgt ON t.id = tgt.team_id
-        WHERE tgt.group_id = ?
-        ORDER BY t.name ASC
-      ''',
+      SELECT t.*, tgt.group_id, tgt.qualification_status
+      FROM teams t
+      INNER JOIN tournament_group_teams tgt ON t.id = tgt.team_id
+      WHERE tgt.group_id = ?
+      ORDER BY t.name ASC
+    ''',
         [groupId],
       );
 
-      final groupTeams = teamRows
-          .map((m) => GroupTeamStanding.fromJoinedMap(m))
-          .toList();
+      final statsByTeam = await _computeStandingsMap(
+        db,
+        editionId: editionId,
+        groupId: groupId,
+      );
+
+      final groupTeams = teamRows.map((m) {
+        final base = GroupTeamStanding.fromJoinedMap(m);
+        final s = statsByTeam[base.team.id];
+        if (s == null) return base;
+        return GroupTeamStanding(
+          groupId: base.groupId,
+          team: base.team,
+          qualificationStatus: base.qualificationStatus,
+          matches: s.matches,
+          won: s.won,
+          lost: s.lost,
+          noResult: s.noResult,
+          points: s.points,
+          nrr: s.nrr,
+        );
+      }).toList();
+
+      groupTeams.sort((a, b) {
+        final pCmp = b.points.compareTo(a.points);
+        if (pCmp != 0) return pCmp;
+        final nrrCmp = b.nrr.compareTo(a.nrr);
+        if (nrrCmp != 0) return nrrCmp;
+        final wCmp = b.won.compareTo(a.won);
+        if (wCmp != 0) return wCmp;
+        return a.team.name.compareTo(b.team.name);
+      });
 
       groups.add(TournamentGroup.fromMap(row, teams: groupTeams));
     }
@@ -1174,6 +1236,7 @@ class DatabaseHelper {
     required MatchStatus status,
     required String resultType,
     int? winnerTeamId,
+    int? potmPlayerId,
     required String resultSummary,
     required String liveStateJson,
     required List<DbRow> inningsRows,
@@ -1189,6 +1252,7 @@ class DatabaseHelper {
           'status': status.name,
           'result_type': resultType,
           'winner_team_id': winnerTeamId,
+          'potm_player_id': potmPlayerId,
           'result_summary': resultSummary,
           'live_state_json': liveStateJson,
           'completed_at': completedAt,
@@ -1215,5 +1279,197 @@ class DatabaseHelper {
         await txn.insert('match_player_stats', row);
       }
     });
+  }
+
+  /// Computes live M, W, L, N, P & exact ICC NRR for unified or group tables.
+  /// Standard Points: Win = 2 (incl. Super Over), Tie / No Result = 1, Loss = 0.
+  Future<StandingMap> _computeStandingsMap(
+    Database db, {
+    required int editionId,
+    int? groupId,
+  }) async {
+    final whereClause = groupId != null
+        ? "edition_id = ? AND group_id = ? AND counts_for_points = 1 AND status IN ('completed', 'abandoned')"
+        : "edition_id = ? AND counts_for_points = 1 AND status IN ('completed', 'abandoned')";
+    final whereArgs = groupId != null ? [editionId, groupId] : [editionId];
+
+    final matchRows = await db.query(
+      'matches',
+      columns: [
+        'id',
+        'team_a_id',
+        'team_b_id',
+        'overs_limit',
+        'status',
+        'result_type',
+        'winner_team_id',
+      ],
+      where: whereClause,
+      whereArgs: whereArgs,
+    );
+
+    final StandingMap acc = {};
+    _TeamStandingAcc getTeam(int teamId) =>
+        acc.putIfAbsent(teamId, () => _TeamStandingAcc());
+
+    for (final m in matchRows) {
+      final matchId = (m['id'] as num).toInt();
+      final teamAId = (m['team_a_id'] as num).toInt();
+      final teamBId = (m['team_b_id'] as num).toInt();
+      final oversLimit = (m['overs_limit'] as num?)?.toInt();
+      final status = (m['status'] as String?) ?? '';
+      final resultType = m['result_type'] as String?;
+      final winnerId = (m['winner_team_id'] as num?)?.toInt();
+
+      final a = getTeam(teamAId);
+      final b = getTeam(teamBId);
+      a.matches++;
+      b.matches++;
+
+      if (status == 'abandoned' || resultType == 'no_result') {
+        a.noResult++;
+        b.noResult++;
+        a.points += 1;
+        b.points += 1;
+        continue;
+      }
+
+      if (winnerId == null || resultType == 'tie') {
+        a.noResult++;
+        b.noResult++;
+        a.points += 1;
+        b.points += 1;
+      } else if (winnerId == teamAId) {
+        a.won++;
+        a.points += 2;
+        b.lost++;
+      } else if (winnerId == teamBId) {
+        b.won++;
+        b.points += 2;
+        a.lost++;
+      }
+
+      final inningsRows = await db.query(
+        'match_innings',
+        where: 'match_id = ? AND is_super_over = 0',
+        whereArgs: [matchId],
+      );
+
+      for (final inn in inningsRows) {
+        final batId = (inn['batting_team_id'] as num).toInt();
+        final bowlId = (inn['bowling_team_id'] as num).toInt();
+        final runs = (inn['runs'] as num?)?.toInt() ?? 0;
+        final balls = (inn['balls_bowled'] as num?)?.toInt() ?? 0;
+        final isAllOut = ((inn['is_all_out'] as num?)?.toInt() ?? 0) == 1;
+
+        final effectiveBalls = (isAllOut && oversLimit != null)
+            ? oversLimit * 6
+            : balls;
+
+        final batAcc = getTeam(batId);
+        final bowlAcc = getTeam(bowlId);
+
+        batAcc.runsFor += runs;
+        batAcc.ballsFor += effectiveBalls;
+        bowlAcc.runsAgainst += runs;
+        bowlAcc.ballsAgainst += effectiveBalls;
+      }
+    }
+
+    return acc;
+  }
+
+  /// Tournament HOME tab live highlights (strictly finalized matches only).
+  Future<TournamentHighlights> getTournamentHomeHighlights(
+    int editionId,
+  ) async {
+    final db = await database;
+
+    final topRunsRows = await db.rawQuery(
+      '''
+      SELECT p.name AS player_name,
+             t.name AS team_name,
+             SUM(mps.runs_scored) AS total_runs
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      INNER JOIN players p ON mps.player_id = p.id
+      INNER JOIN teams t ON mps.team_id = t.id
+      WHERE m.edition_id = ?
+        AND m.status IN ('completed', 'abandoned')
+      GROUP BY mps.player_id, mps.team_id
+      HAVING SUM(mps.runs_scored) > 0
+      ORDER BY SUM(mps.runs_scored) DESC, SUM(mps.balls_faced) ASC
+      LIMIT 1
+    ''',
+      [editionId],
+    );
+
+    final topWktsRows = await db.rawQuery(
+      '''
+      SELECT p.name AS player_name,
+             t.name AS team_name,
+             SUM(mps.wickets_taken) AS total_wickets
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      INNER JOIN players p ON mps.player_id = p.id
+      INNER JOIN teams t ON mps.team_id = t.id
+      WHERE m.edition_id = ?
+        AND m.status IN ('completed', 'abandoned')
+      GROUP BY mps.player_id, mps.team_id
+      HAVING SUM(mps.wickets_taken) > 0
+      ORDER BY SUM(mps.wickets_taken) DESC, SUM(mps.runs_conceded) ASC
+      LIMIT 1
+    ''',
+      [editionId],
+    );
+
+    final boundaryRows = await db.rawQuery(
+      '''
+      SELECT COALESCE(SUM(mps.sixes), 0) AS total_sixes,
+             COALESCE(SUM(mps.fours), 0) AS total_fours
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      WHERE m.edition_id = ?
+        AND m.status IN ('completed', 'abandoned')
+    ''',
+      [editionId],
+    );
+
+    final bRow = boundaryRows.isNotEmpty ? boundaryRows.first : null;
+    final rRow = topRunsRows.isNotEmpty ? topRunsRows.first : null;
+    final wRow = topWktsRows.isNotEmpty ? topWktsRows.first : null;
+
+    return TournamentHighlights(
+      topRunsPlayerName: rRow?['player_name'] as String?,
+      topRunsTeamName: rRow?['team_name'] as String?,
+      topRuns: (rRow?['total_runs'] as num?)?.toInt() ?? 0,
+      topWicketsPlayerName: wRow?['player_name'] as String?,
+      topWicketsTeamName: wRow?['team_name'] as String?,
+      topWickets: (wRow?['total_wickets'] as num?)?.toInt() ?? 0,
+      totalSixes: (bRow?['total_sixes'] as num?)?.toInt() ?? 0,
+      totalFours: (bRow?['total_fours'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+typedef StandingMap = Map<int, _TeamStandingAcc>;
+
+class _TeamStandingAcc {
+  int matches = 0;
+  int won = 0;
+  int lost = 0;
+  int noResult = 0;
+  int points = 0;
+  int runsFor = 0;
+  int ballsFor = 0;
+  int runsAgainst = 0;
+  int ballsAgainst = 0;
+
+  double get nrr {
+    final rpoFor = ballsFor == 0 ? 0.0 : (runsFor * 6.0) / ballsFor;
+    final rpoAgainst = ballsAgainst == 0
+        ? 0.0
+        : (runsAgainst * 6.0) / ballsAgainst;
+    return rpoFor - rpoAgainst;
   }
 }

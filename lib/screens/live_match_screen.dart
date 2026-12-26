@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'dart:math' as math;
+
+import '../engine/rating_engine.dart';
 import '../database/database_helper.dart';
 import '../engine/live_match_controller.dart';
 import '../models/match.dart';
@@ -46,6 +49,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
   int _scorecardInningsIdx = 0;
   int _ballsInningsIdx = 0;
   int _infoSubTabIndex = 0; // 0=INFO, 1=SQUAD, 2=COMPARE, 3=HEAD TO HEAD
+  int _superStarsFilterIdx = 0; // 0 = All Players, 1 = Team A, 2 = Team B
 
   @override
   void initState() {
@@ -127,6 +131,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
         liveStateJson: jsonStr,
         inningsRows: ctrl.buildDbInningsRows(),
         playerStatRows: ctrl.buildDbPlayerStatRows(),
+        potmPlayerId: ctrl.computePotmPlayerId(),
       );
       final refreshed = await DatabaseHelper.instance.getMatchById(
         widget.matchId,
@@ -1127,6 +1132,38 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                 fontWeight: FontWeight.bold,
               ),
             ),
+            if (ctrl.phase == LiveMatchPhase.completed) ...[
+              Builder(
+                builder: (_) {
+                  final stars = ctrl.buildSuperStars();
+                  if (stars.isEmpty) return const SizedBox.shrink();
+                  final potm = stars.first;
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.gold.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.goldBorder),
+                      ),
+                      child: Text(
+                        'Player of the Match: ${potm.playerName} (${potm.totalPoints.toStringAsFixed(0)} pts)',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: AppColors.champagne,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
             const SizedBox(height: 6),
             const Text(
               'Stats saved and match locked. Check Scorecard & Balls tabs.',
@@ -1799,6 +1836,724 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
   }
 
   // ===========================================================================
+  // TAB 3: STATS (Over Comparison Manhattan + Run Comparison Worm)
+  // ===========================================================================
+  Widget _buildStatsTab() {
+    final ctrl = _controller!;
+    final mainInnings = ctrl.innings.where((i) => !i.isSuperOver).toList();
+    if (mainInnings.isEmpty) {
+      return _buildPlaceholderTab(
+        'Match Charts',
+        'Start bowling deliveries to populate Over & Run Comparison charts.',
+      );
+    }
+
+    final inn1 = mainInnings[0];
+    final inn2 = mainInnings.length > 1 ? mainInnings[1] : null;
+    final totalOversPlayed = math.max(
+      inn1.overRuns.length,
+      inn2?.overRuns.length ?? 0,
+    );
+
+    if (totalOversPlayed == 0) {
+      return _buildPlaceholderTab(
+        'Match Charts',
+        'Bowl the first ball to generate Over Comparison and Run Comparison graphs.',
+      );
+    }
+
+    int maxOverRun = 6;
+    for (final r in inn1.overRuns) {
+      if (r > maxOverRun) maxOverRun = r;
+    }
+    if (inn2 != null) {
+      for (final r in inn2.overRuns) {
+        if (r > maxOverRun) maxOverRun = r;
+      }
+    }
+    final yMaxOver = ((maxOverRun / 4).ceil() * 4).clamp(8, 60);
+
+    // Build cumulative worm series + wicket over markers
+    List<int> buildCumulative(InningsState inn) {
+      final list = <int>[0];
+      int sum = 0;
+      for (final r in inn.overRuns) {
+        sum += r;
+        list.add(sum);
+      }
+      return list;
+    }
+
+    Set<int> buildWicketOvers(InningsState inn) {
+      final set = <int>{};
+      for (final b in inn.ballsLog) {
+        if (b.isWicket) set.add(b.overNumber);
+      }
+      return set;
+    }
+
+    final cum1 = buildCumulative(inn1);
+    final cum2 = inn2 != null ? buildCumulative(inn2) : <int>[];
+    final wkt1 = buildWicketOvers(inn1);
+    final wkt2 = inn2 != null ? buildWicketOvers(inn2) : <int>{};
+
+    final xMaxOvers = math.max(
+      inn1.oversLimit ?? totalOversPlayed,
+      totalOversPlayed,
+    );
+
+    // Milestone checkpoints (e.g. 4, 8, 12, 16, 20 for T20)
+    final checkpoints = <int>[];
+    if (xMaxOvers <= 5) {
+      for (int i = 1; i <= xMaxOvers; i++) {
+        checkpoints.add(i);
+      }
+    } else {
+      for (int k = 1; k <= 5; k++) {
+        final ov = ((xMaxOvers * k) / 5).round();
+        if (ov > 0 && !checkpoints.contains(ov)) checkpoints.add(ov);
+      }
+    }
+
+    String checkpointScore(InningsState? inn, int ov) {
+      if (inn == null || inn.overRuns.length < ov) return '-';
+      int runsAt = 0;
+      for (int i = 0; i < ov; i++) {
+        runsAt += inn.overRuns[i];
+      }
+      final wktsAt = inn.ballsLog
+          .where((b) => b.overNumber <= ov && b.isWicket)
+          .length;
+      return '$runsAt/$wktsAt';
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+      children: [
+        // Team Legend
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.goldBorder),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _buildChartLegendDot(inn1.battingTeamName, AppColors.gold),
+              if (inn2 != null) ...[
+                const SizedBox(width: 20),
+                _buildChartLegendDot(inn2.battingTeamName, AppColors.silver),
+              ],
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
+        // 1. Over Comparison (Manhattan Bar Chart)
+        Container(
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppColors.goldBorder),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                color: AppColors.surfaceElevated,
+                child: const Text(
+                  'Over Comparison',
+                  style: TextStyle(
+                    color: AppColors.gold,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 16, 12, 14),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: List.generate(totalOversPlayed, (idx) {
+                      final ovNum = idx + 1;
+                      final r1 = idx < inn1.overRuns.length
+                          ? inn1.overRuns[idx]
+                          : null;
+                      final r2 = (inn2 != null && idx < inn2.overRuns.length)
+                          ? inn2.overRuns[idx]
+                          : null;
+                      final hasW1 = wkt1.contains(ovNum);
+                      final hasW2 = wkt2.contains(ovNum);
+
+                      Widget bar(int? runs, Color color, bool hasWicket) {
+                        if (runs == null) return const SizedBox(width: 14);
+                        final h = ((runs / yMaxOver) * 120.0).clamp(6.0, 120.0);
+                        return Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            if (hasWicket)
+                              Container(
+                                width: 7,
+                                height: 7,
+                                margin: const EdgeInsets.only(bottom: 3),
+                                decoration: const BoxDecoration(
+                                  color: AppColors.danger,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            Text(
+                              '$runs',
+                              style: TextStyle(
+                                color: color,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Container(
+                              width: inn2 == null ? 22 : 13,
+                              height: h,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    color,
+                                    color.withValues(alpha: 0.45),
+                                  ],
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                ),
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(5),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            SizedBox(
+                              height: 150,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  bar(r1, AppColors.gold, hasW1),
+                                  if (inn2 != null) ...[
+                                    const SizedBox(width: 3),
+                                    bar(r2, AppColors.silver, hasW2),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceElevated,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: AppColors.goldBorder),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                '$ovNum',
+                                style: const TextStyle(
+                                  color: AppColors.textMuted,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 16),
+
+        // 2. Run Comparison (Worm Line Chart + Milestone Strip)
+        Container(
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppColors.goldBorder),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                color: AppColors.surfaceElevated,
+                child: const Text(
+                  'Run Comparison',
+                  style: TextStyle(
+                    color: AppColors.gold,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 16, 16, 12),
+                child: SizedBox(
+                  height: 210,
+                  child: CustomPaint(
+                    size: const Size(double.infinity, 210),
+                    painter: _WormChartPainter(
+                      series1: cum1,
+                      series2: cum2,
+                      wicketOvers1: wkt1,
+                      wicketOvers2: wkt2,
+                      maxOvers: xMaxOvers,
+                    ),
+                  ),
+                ),
+              ),
+              // Milestone Comparison Table
+              Container(
+                margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.goldBorder),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        const SizedBox(
+                          width: 44,
+                          child: Text(
+                            'Ov',
+                            style: TextStyle(
+                              color: AppColors.gold,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        ...checkpoints.map(
+                          (ov) => Expanded(
+                            child: Text(
+                              '$ov',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: AppColors.gold,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 44,
+                          child: Text(
+                            inn1.battingTeamShort,
+                            style: const TextStyle(
+                              color: AppColors.gold,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        ...checkpoints.map(
+                          (ov) => Expanded(
+                            child: Text(
+                              checkpointScore(inn1, ov),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (inn2 != null) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          SizedBox(
+                            width: 44,
+                            child: Text(
+                              inn2.battingTeamShort,
+                              style: const TextStyle(
+                                color: AppColors.silver,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          ...checkpoints.map(
+                            (ov) => Expanded(
+                              child: Text(
+                                checkpointScore(inn2, ov),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildChartLegendDot(String label, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 11.5,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // TAB 4: SUPER STARS (Live Match Impact Rating & POTM)
+  // ===========================================================================
+  Widget _buildSuperStarsTab() {
+    final ctrl = _controller!;
+    final match = _match!;
+    final allStars = ctrl.buildSuperStars();
+
+    final filtered = switch (_superStarsFilterIdx) {
+      1 => allStars.where((s) => s.teamId == match.teamAId).toList(),
+      2 => allStars.where((s) => s.teamId == match.teamBId).toList(),
+      _ => allStars,
+    };
+
+    final filters = ['All Players', match.teamAShortName, match.teamBShortName];
+    final leader = allStars.isNotEmpty ? allStars.first : null;
+
+    return Column(
+      children: [
+        // Filter Bar: All Players | Team A | Team B
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Row(
+            children: List.generate(filters.length, (i) {
+              final selected = _superStarsFilterIdx == i;
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _superStarsFilterIdx = i),
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    padding: const EdgeInsets.symmetric(vertical: 9),
+                    decoration: BoxDecoration(
+                      color: selected ? AppColors.gold : AppColors.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: selected ? AppColors.gold : AppColors.goldBorder,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      filters[i],
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selected ? Colors.black : AppColors.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+
+        Expanded(
+          child: filtered.isEmpty
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 32),
+                    child: Text(
+                      'No player impact ratings yet.\nSpin deliveries to watch Super Stars climb!',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 13,
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
+                  children: [
+                    // Highlighted POTM / Live MVP Leader Card
+                    if (leader != null && _superStarsFilterIdx == 0)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 14),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              AppColors.gold.withValues(alpha: 0.22),
+                              AppColors.surface,
+                            ],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: AppColors.gold, width: 1.5),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 48,
+                              height: 48,
+                              decoration: const BoxDecoration(
+                                color: AppColors.gold,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.workspace_premium,
+                                color: Colors.black,
+                                size: 28,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    ctrl.phase == LiveMatchPhase.completed
+                                        ? 'PLAYER OF THE MATCH'
+                                        : 'LIVE MVP LEADER',
+                                    style: const TextStyle(
+                                      color: AppColors.gold,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.bold,
+                                      letterSpacing: 1.0,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '${leader.playerName} (${leader.teamShort})',
+                                    style: const TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    _formatStarContribution(leader),
+                                    style: const TextStyle(
+                                      color: AppColors.champagne,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  leader.totalPoints.toStringAsFixed(0),
+                                  style: const TextStyle(
+                                    color: AppColors.gold,
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                const Text(
+                                  'PTS',
+                                  style: TextStyle(
+                                    color: AppColors.textMuted,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    // Ranked Super Stars List
+                    ...filtered.asMap().entries.map((entry) {
+                      final rank = entry.key + 1;
+                      final star = entry.value;
+                      final accent = switch (rank) {
+                        1 => AppColors.gold,
+                        2 => AppColors.silver,
+                        3 => AppColors.bronze,
+                        _ => AppColors.goldBorder,
+                      };
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: rank <= 3
+                                ? accent.withValues(alpha: 0.7)
+                                : AppColors.goldBorder,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: rank <= 3
+                                    ? accent.withValues(alpha: 0.2)
+                                    : AppColors.surfaceElevated,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: accent),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                '$rank',
+                                style: TextStyle(
+                                  color: rank <= 3
+                                      ? accent
+                                      : AppColors.textMuted,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          star.playerName,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: AppColors.textPrimary,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        star.teamShort,
+                                        style: const TextStyle(
+                                          color: AppColors.gold,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    _formatStarContribution(star),
+                                    style: const TextStyle(
+                                      color: AppColors.textMuted,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              '${star.totalPoints.toStringAsFixed(0)} pts',
+                              style: TextStyle(
+                                color: rank <= 3
+                                    ? accent
+                                    : AppColors.textPrimary,
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  String _formatStarContribution(MatchSuperStar star) {
+    final parts = <String>[];
+    if (star.battingSummary != null) parts.add('Bat ${star.battingSummary}');
+    if (star.bowlingSummary != null) parts.add('Bowl ${star.bowlingSummary}');
+    if (star.fieldingSummary != null) {
+      parts.add('Field ${star.fieldingSummary}');
+    }
+    return parts.isEmpty ? 'Participated' : parts.join('  •  ');
+  }
+
+  // ===========================================================================
   // TAB 5: BALLS (Over-by-Over Commentary Feed)
   // ===========================================================================
   Widget _buildBallsTab() {
@@ -2322,14 +3077,8 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
               children: [
                 _buildScoringTab(),
                 _buildScorecardTab(),
-                _buildPlaceholderTab(
-                  'Match Charts',
-                  'Over Comparison (Manhattan) & Run Comparison (Worm) charts arrive next in P5-T3.',
-                ),
-                _buildPlaceholderTab(
-                  'Super Stars',
-                  'Live Match Rating leaderboard & Player of the Match (POTM) crown arrive next in P5-T3.',
-                ),
+                _buildStatsTab(),
+                _buildSuperStarsTab(),
                 _buildBallsTab(),
                 _buildInfoTab(),
               ],
@@ -2367,4 +3116,126 @@ class _MiniCol extends StatelessWidget {
       ),
     );
   }
+}
+
+class _WormChartPainter extends CustomPainter {
+  final List<int> series1;
+  final List<int> series2;
+  final Set<int> wicketOvers1;
+  final Set<int> wicketOvers2;
+  final int maxOvers;
+
+  _WormChartPainter({
+    required this.series1,
+    required this.series2,
+    required this.wicketOvers1,
+    required this.wicketOvers2,
+    required this.maxOvers,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const leftPad = 36.0;
+    const rightPad = 10.0;
+    const topPad = 12.0;
+    const bottomPad = 24.0;
+
+    final chartW = size.width - leftPad - rightPad;
+    final chartH = size.height - topPad - bottomPad;
+    if (chartW <= 0 || chartH <= 0) return;
+
+    int maxRuns = 20;
+    for (final v in series1) {
+      if (v > maxRuns) maxRuns = v;
+    }
+    for (final v in series2) {
+      if (v > maxRuns) maxRuns = v;
+    }
+    final yMax = ((maxRuns / 20).ceil() * 20).clamp(20, 1000);
+    final xMax = math.max(maxOvers, 1);
+
+    final gridPaint = Paint()
+      ..color = AppColors.gold.withValues(alpha: 0.14)
+      ..strokeWidth = 1.0;
+
+    // Horizontal grid lines + Y labels (5 steps)
+    for (int i = 0; i <= 4; i++) {
+      final frac = i / 4.0;
+      final y = topPad + chartH - (frac * chartH);
+      canvas.drawLine(
+        Offset(leftPad, y),
+        Offset(leftPad + chartW, y),
+        gridPaint,
+      );
+
+      final val = (yMax * frac).round();
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '$val',
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 10),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(leftPad - tp.width - 6, y - tp.height / 2));
+    }
+
+    // X-axis over labels
+    final xTicks = xMax <= 5 ? xMax : 5;
+    for (int i = 0; i <= xTicks; i++) {
+      final ov = ((xMax * i) / xTicks).round();
+      final x = leftPad + (ov / xMax) * chartW;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '$ov',
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 10),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(x - tp.width / 2, topPad + chartH + 6));
+    }
+
+    void drawSeries(List<int> data, Set<int> wktOvers, Color color) {
+      if (data.length < 2) return;
+      final linePaint = Paint()
+        ..color = color
+        ..strokeWidth = 2.6
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+
+      final path = Path();
+      for (int i = 0; i < data.length; i++) {
+        final x = leftPad + (i / xMax) * chartW;
+        final y = topPad + chartH - ((data[i] / yMax) * chartH);
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      canvas.drawPath(path, linePaint);
+
+      // Draw wicket markers along the worm line
+      final dotFill = Paint()..color = AppColors.danger;
+      final dotBorder = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+
+      for (final ov in wktOvers) {
+        if (ov >= 0 && ov < data.length) {
+          final x = leftPad + (ov / xMax) * chartW;
+          final y = topPad + chartH - ((data[ov] / yMax) * chartH);
+          canvas.drawCircle(Offset(x, y), 4.2, dotFill);
+          canvas.drawCircle(Offset(x, y), 4.2, dotBorder);
+        }
+      }
+    }
+
+    drawSeries(series1, wicketOvers1, AppColors.gold);
+    drawSeries(series2, wicketOvers2, AppColors.silver);
+  }
+
+  @override
+  bool shouldRepaint(covariant _WormChartPainter oldDelegate) => true;
 }

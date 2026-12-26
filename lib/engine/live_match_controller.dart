@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'rating_engine.dart';
 import '../models/match.dart';
 import '../models/player.dart';
 import '../wheel/wheel_models.dart';
@@ -714,15 +715,14 @@ class LiveMatchController {
   WheelContext get currentWheelContext {
     final inn = currentInnings;
     final striker = inn.striker;
-    final currentOver1Indexed = inn.isSuperOver
-        ? 20
-        : (inn.legalBalls ~/ 6) + 1;
+    final currentOver1Indexed = (inn.legalBalls ~/ 6) + 1;
     return WheelContext(
       format: _toWheelFormat(format),
       currentOver: currentOver1Indexed,
       strikerRole: striker?.battingStyle ?? BatterRole.balanced,
       strikerRuns: striker?.runs ?? 0,
       isFreeHit: isFreeHit,
+      isSuperOver: inn.isSuperOver,
       phase: wheelPhase,
     );
   }
@@ -1486,6 +1486,167 @@ class LiveMatchController {
     }).toList();
   }
 
+  /// Computes ranked Super Stars across both teams (main-match innings).
+  List<MatchSuperStar> buildSuperStars() {
+    final mainInnings = innings.where((i) => !i.isSuperOver).toList();
+    if (mainInnings.isEmpty) return [];
+
+    final Map<String, DbRow> agg = {};
+
+    DbRow getOrCreate(int playerId, String name, int teamId, String teamShort) {
+      final key = '${teamId}_$playerId';
+      return agg.putIfAbsent(key, () {
+        return <String, dynamic>{
+          'playerId': playerId,
+          'name': name,
+          'teamId': teamId,
+          'teamShort': teamShort,
+          'didBat': false,
+          'runs': 0,
+          'ballsFaced': 0,
+          'fours': 0,
+          'sixes': 0,
+          'isOut': false,
+          'ballsBowled': 0,
+          'maidens': 0,
+          'runsConceded': 0,
+          'wickets': 0,
+          'catches': 0,
+          'stumpings': 0,
+          'runOuts': 0,
+        };
+      });
+    }
+
+    for (final inn in mainInnings) {
+      for (final b in inn.batters) {
+        final r = getOrCreate(
+          b.playerId,
+          b.name,
+          inn.battingTeamId,
+          inn.battingTeamShort,
+        );
+        if (b.didBat) {
+          r['didBat'] = true;
+          r['runs'] = (r['runs'] as int) + b.runs;
+          r['ballsFaced'] = (r['ballsFaced'] as int) + b.balls;
+          r['fours'] = (r['fours'] as int) + b.fours;
+          r['sixes'] = (r['sixes'] as int) + b.sixes;
+          r['isOut'] = b.isOut;
+        }
+      }
+
+      for (final bw in inn.bowlers) {
+        final r = getOrCreate(
+          bw.playerId,
+          bw.name,
+          inn.bowlingTeamId,
+          inn.bowlingTeamShort,
+        );
+        r['ballsBowled'] = (r['ballsBowled'] as int) + bw.balls;
+        r['maidens'] = (r['maidens'] as int) + bw.maidens;
+        r['runsConceded'] = (r['runsConceded'] as int) + bw.runsConceded;
+        r['wickets'] = (r['wickets'] as int) + bw.wickets;
+      }
+
+      for (final f in inn.fielders) {
+        final bwMatch = _firstOrNull(
+          inn.bowlers.where((b) => b.playerId == f.playerId),
+        );
+        if (bwMatch == null) continue;
+        final r = getOrCreate(
+          f.playerId,
+          bwMatch.name,
+          inn.bowlingTeamId,
+          inn.bowlingTeamShort,
+        );
+        r['catches'] = (r['catches'] as int) + f.catches;
+        r['stumpings'] = (r['stumpings'] as int) + f.stumpings;
+        r['runOuts'] = (r['runOuts'] as int) + f.runOuts;
+      }
+    }
+
+    final stars = <MatchSuperStar>[];
+    for (final r in agg.values) {
+      final didBat = r['didBat'] as bool;
+      final runs = r['runs'] as int;
+      final ballsFaced = r['ballsFaced'] as int;
+      final fours = r['fours'] as int;
+      final sixes = r['sixes'] as int;
+      final isOut = r['isOut'] as bool;
+      final ballsBowled = r['ballsBowled'] as int;
+      final maidens = r['maidens'] as int;
+      final runsConceded = r['runsConceded'] as int;
+      final wickets = r['wickets'] as int;
+      final catches = r['catches'] as int;
+      final stumpings = r['stumpings'] as int;
+      final runOuts = r['runOuts'] as int;
+      final teamId = r['teamId'] as int;
+
+      final participated =
+          didBat ||
+          ballsBowled > 0 ||
+          catches > 0 ||
+          stumpings > 0 ||
+          runOuts > 0;
+      if (!participated) continue;
+
+      final breakdown = RatingEngine.calculateMatchRating(
+        format: format,
+        didBat: didBat,
+        runs: runs,
+        ballsFaced: ballsFaced,
+        fours: fours,
+        sixes: sixes,
+        isOut: isOut,
+        ballsBowled: ballsBowled,
+        maidens: maidens,
+        runsConceded: runsConceded,
+        wickets: wickets,
+        catches: catches,
+        stumpings: stumpings,
+        runOuts: runOuts,
+        isWinnerTeam:
+            phase == LiveMatchPhase.completed && winnerTeamId == teamId,
+      );
+
+      final batSum = didBat ? '$runs${isOut ? '' : '*'}($ballsFaced)' : null;
+      final bowlSum = ballsBowled > 0 ? '$wickets/$runsConceded' : null;
+
+      final fieldParts = <String>[];
+      if (catches > 0) fieldParts.add('${catches}c');
+      if (stumpings > 0) fieldParts.add('${stumpings}st');
+      if (runOuts > 0) fieldParts.add('${runOuts}ro');
+      final fieldSum = fieldParts.isEmpty ? null : fieldParts.join(' ');
+
+      stars.add(
+        MatchSuperStar(
+          playerId: r['playerId'] as int,
+          playerName: r['name'] as String,
+          teamId: teamId,
+          teamShort: r['teamShort'] as String,
+          battingSummary: batSum,
+          bowlingSummary: bowlSum,
+          fieldingSummary: fieldSum,
+          breakdown: breakdown,
+        ),
+      );
+    }
+
+    stars.sort((a, b) => b.totalPoints.compareTo(a.totalPoints));
+
+    if (stars.isNotEmpty && phase == LiveMatchPhase.completed) {
+      stars[0] = stars[0].copyWith(isPotm: true);
+    }
+    return stars;
+  }
+
+  int? computePotmPlayerId() {
+    if (phase != LiveMatchPhase.completed) return null;
+    final stars = buildSuperStars();
+    return stars.isEmpty ? null : stars.first.playerId;
+  }
+
   List<DbRow> buildDbPlayerStatRows() {
     final rows = <DbRow>[];
     final mainInnings = innings.where((i) => !i.isSuperOver).toList();
@@ -1561,6 +1722,32 @@ class LiveMatchController {
         r['stumpings'] = (r['stumpings'] as int) + f.stumpings;
         r['run_outs'] = (r['run_outs'] as int) + f.runOuts;
       }
+    }
+
+    // Stamp realistic single-match rating onto every player row
+    for (final r in combined.values) {
+      final didBat = (r['did_bat'] as int) == 1;
+      final isNotOut = (r['is_not_out'] as int) == 1;
+      final teamId = r['team_id'] as int;
+      final breakdown = RatingEngine.calculateMatchRating(
+        format: format,
+        didBat: didBat,
+        runs: r['runs_scored'] as int,
+        ballsFaced: r['balls_faced'] as int,
+        fours: r['fours'] as int,
+        sixes: r['sixes'] as int,
+        isOut: didBat && !isNotOut,
+        ballsBowled: r['balls_bowled'] as int,
+        maidens: r['maidens'] as int,
+        runsConceded: r['runs_conceded'] as int,
+        wickets: r['wickets_taken'] as int,
+        catches: r['catches'] as int,
+        stumpings: r['stumpings'] as int,
+        runOuts: r['run_outs'] as int,
+        isWinnerTeam:
+            phase == LiveMatchPhase.completed && winnerTeamId == teamId,
+      );
+      r['match_rating'] = breakdown.totalPoints;
     }
 
     rows.addAll(combined.values);

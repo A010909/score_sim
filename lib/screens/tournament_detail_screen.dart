@@ -36,6 +36,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
   List<EditionTeam> _editionTeams = [];
   List<TournamentGroup> _groups = [];
   List<CricketMatch> _matches = [];
+  TournamentHighlights _highlights = const TournamentHighlights();
   bool _isLoading = true;
 
   // Teams Tab state
@@ -65,31 +66,49 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
   }
 
   Future<void> _loadAll() async {
-    if (_tournament.id == null) return;
-    final currentYear = await DatabaseHelper.instance.getCurrentYear();
-    final editionTeams = await DatabaseHelper.instance.getEditionTeams(
-      _tournament.id!,
-    );
-    final groups = await DatabaseHelper.instance.getTournamentGroupsWithTeams(
-      _tournament.id!,
-    );
-    final matches = await DatabaseHelper.instance.getMatchesByEdition(
-      _tournament.id!,
-    );
-    final refreshed = await DatabaseHelper.instance.getTournamentEditionById(
-      _tournament.id!,
-    );
+    if (_tournament.id == null) {
+      if (mounted) setState(() => _isLoading = false);
+      return;
+    }
 
-    if (!mounted) return;
-    setState(() {
-      _currentYear = currentYear;
-      if (refreshed != null) _tournament = refreshed;
-      _editionTeams = editionTeams;
-      _groups = groups;
-      _matches = matches;
-      _isLoading = false;
-      if (_editionTeams.isEmpty || _isLocked) _isTeamRemoveMode = false;
-    });
+    try {
+      final currentYear = await DatabaseHelper.instance.getCurrentYear();
+      final editionTeams = await DatabaseHelper.instance.getEditionTeams(
+        _tournament.id!,
+      );
+      final groups = await DatabaseHelper.instance.getTournamentGroupsWithTeams(
+        _tournament.id!,
+      );
+      final matches = await DatabaseHelper.instance.getMatchesByEdition(
+        _tournament.id!,
+      );
+      final highlights = await DatabaseHelper.instance
+          .getTournamentHomeHighlights(_tournament.id!);
+      final refreshed = await DatabaseHelper.instance.getTournamentEditionById(
+        _tournament.id!,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _currentYear = currentYear;
+        if (refreshed != null) _tournament = refreshed;
+        _editionTeams = editionTeams;
+        _groups = groups;
+        _matches = matches;
+        _highlights = highlights;
+        if (_editionTeams.isEmpty || _isLocked) _isTeamRemoveMode = false;
+      });
+    } catch (e, st) {
+      debugPrint('TournamentDetailScreen._loadAll error: $e\n$st');
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Load error: $e')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
   Future<void> _openSettings() async {
@@ -1470,24 +1489,28 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: AppColors.goldBorder),
             ),
-            child: const Row(
+            child: Row(
               children: [
                 Expanded(
                   child: _HomeHighlightStat(
                     title: 'Most Runs',
-                    value: '0',
-                    subtitle: 'No matches yet',
+                    value: '${_highlights.topRuns}',
+                    subtitle: _highlights.topRunsPlayerName != null
+                        ? '${_highlights.topRunsPlayerName}\n${_highlights.topRunsTeamName ?? ''}'
+                        : 'No matches yet',
                   ),
                 ),
-                SizedBox(
+                const SizedBox(
                   height: 60,
                   child: VerticalDivider(color: AppColors.goldBorder),
                 ),
                 Expanded(
                   child: _HomeHighlightStat(
                     title: 'Most Wickets',
-                    value: '0',
-                    subtitle: 'No matches yet',
+                    value: '${_highlights.topWickets}',
+                    subtitle: _highlights.topWicketsPlayerName != null
+                        ? '${_highlights.topWicketsPlayerName}\n${_highlights.topWicketsTeamName ?? ''}'
+                        : 'No matches yet',
                   ),
                 ),
               ],
@@ -1517,17 +1540,23 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: AppColors.goldBorder),
             ),
-            child: const Row(
+            child: Row(
               children: [
                 Expanded(
-                  child: _HomeHighlightStat(title: 'Sixes', value: '0'),
+                  child: _HomeHighlightStat(
+                    title: 'Sixes',
+                    value: '${_highlights.totalSixes}',
+                  ),
                 ),
-                SizedBox(
+                const SizedBox(
                   height: 46,
                   child: VerticalDivider(color: AppColors.goldBorder),
                 ),
                 Expanded(
-                  child: _HomeHighlightStat(title: 'Fours', value: '0'),
+                  child: _HomeHighlightStat(
+                    title: 'Fours',
+                    value: '${_highlights.totalFours}',
+                  ),
                 ),
               ],
             ),
@@ -2104,7 +2133,10 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
           isBold: true,
           color: medalColor ?? AppColors.gold,
         ),
-        _TableValueCell(nrr.toStringAsFixed(2), width: 42),
+        _TableValueCell(
+          nrr > 0 ? '+${nrr.toStringAsFixed(2)}' : nrr.toStringAsFixed(2),
+          width: 42,
+        ),
       ],
     );
 

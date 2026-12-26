@@ -277,3 +277,26 @@ class TournamentGroup {
     );
   }
 }
+
+/// Live aggregated Tournament Home highlights (from finalized matches only).
+class TournamentHighlights {
+  final String? topRunsPlayerName;
+  final String? topRunsTeamName;
+  final int topRuns;
+  final String? topWicketsPlayerName;
+  final String? topWicketsTeamName;
+  final int topWickets;
+  final int totalSixes;
+  final int totalFours;
+
+  const TournamentHighlights({
+    this.topRunsPlayerName,
+    this.topRunsTeamName,
+    this.topRuns = 0,
+    this.topWicketsPlayerName,
+    this.topWicketsTeamName,
+    this.topWickets = 0,
+    this.totalSixes = 0,
+    this.totalFours = 0,
+  });
+}
