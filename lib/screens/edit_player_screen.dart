@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
-
+import '../engine/media_storage.dart';
 import '../database/database_helper.dart';
 import '../models/player.dart';
 import '../theme/app_colors.dart';
@@ -47,7 +47,13 @@ class _EditPlayerScreenState extends State<EditPlayerScreen> {
     final picker = ImagePicker();
     final image = await picker.pickImage(source: ImageSource.gallery);
     if (image != null) {
-      setState(() => _photoPath = image.path);
+      final saved = await MediaStorage.persistPickedImage(
+        image.path,
+        prefix: 'player',
+      );
+      if (saved != null && mounted) {
+        setState(() => _photoPath = saved);
+      }
     }
   }
 

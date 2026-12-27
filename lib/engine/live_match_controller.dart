@@ -1,10 +1,10 @@
 import 'dart:convert';
 
-import 'rating_engine.dart';
 import '../models/match.dart';
 import '../models/player.dart';
 import '../wheel/wheel_models.dart';
 import '../wheel/wheel_selector.dart';
+import 'rating_engine.dart';
 
 T? _firstOrNull<T>(Iterable<T> items) => items.isEmpty ? null : items.first;
 
@@ -268,6 +268,7 @@ class PartnershipEntry {
   );
 }
 
+/// Compact ball-by-ball record (ID-referenced, zero commentary text bloat).
 class BallEvent {
   final int overNumber;
   final int ballInOver;
@@ -275,9 +276,8 @@ class BallEvent {
   final int runsAdded;
   final bool isLegal;
   final bool isWicket;
-  final String bowlerName;
-  final String batterName;
-  final String commentary;
+  final int bowlerId;
+  final int batterId;
   final int scoreAfter;
   final int wicketsAfter;
 
@@ -288,9 +288,8 @@ class BallEvent {
     required this.runsAdded,
     required this.isLegal,
     required this.isWicket,
-    required this.bowlerName,
-    required this.batterName,
-    required this.commentary,
+    required this.bowlerId,
+    required this.batterId,
     required this.scoreAfter,
     required this.wicketsAfter,
   });
@@ -298,31 +297,29 @@ class BallEvent {
   String get ballNotation => '${overNumber - 1}.$ballInOver';
 
   DbRow toJson() => {
-    'overNumber': overNumber,
-    'ballInOver': ballInOver,
-    'label': label,
-    'runsAdded': runsAdded,
-    'isLegal': isLegal,
-    'isWicket': isWicket,
-    'bowlerName': bowlerName,
-    'batterName': batterName,
-    'commentary': commentary,
-    'scoreAfter': scoreAfter,
-    'wicketsAfter': wicketsAfter,
+    'o': overNumber,
+    'b': ballInOver,
+    'l': label,
+    'r': runsAdded,
+    if (!isLegal) 'lg': 0,
+    if (isWicket) 'w': 1,
+    'bw': bowlerId,
+    'bt': batterId,
+    's': scoreAfter,
+    'wk': wicketsAfter,
   };
 
   factory BallEvent.fromJson(DbRow m) => BallEvent(
-    overNumber: m['overNumber'] as int,
-    ballInOver: m['ballInOver'] as int,
-    label: m['label'] as String,
-    runsAdded: m['runsAdded'] as int? ?? 0,
-    isLegal: m['isLegal'] as bool? ?? true,
-    isWicket: m['isWicket'] as bool? ?? false,
-    bowlerName: m['bowlerName'] as String,
-    batterName: m['batterName'] as String,
-    commentary: m['commentary'] as String,
-    scoreAfter: m['scoreAfter'] as int? ?? 0,
-    wicketsAfter: m['wicketsAfter'] as int? ?? 0,
+    overNumber: (m['o'] as num).toInt(),
+    ballInOver: (m['b'] as num).toInt(),
+    label: m['l'] as String,
+    runsAdded: (m['r'] as num?)?.toInt() ?? 0,
+    isLegal: (m['lg'] as num?)?.toInt() != 0,
+    isWicket: (m['w'] as num?)?.toInt() == 1,
+    bowlerId: (m['bw'] as num).toInt(),
+    batterId: (m['bt'] as num).toInt(),
+    scoreAfter: (m['s'] as num?)?.toInt() ?? 0,
+    wicketsAfter: (m['wk'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -426,6 +423,14 @@ class InningsState {
   BowlerLine? get currentBowler => currentBowlerId == null
       ? null
       : _firstOrNull(bowlers.where((b) => b.playerId == currentBowlerId));
+
+  String batterNameById(int playerId) =>
+      _firstOrNull(batters.where((b) => b.playerId == playerId))?.name ??
+      'Batter';
+
+  String bowlerNameById(int playerId) =>
+      _firstOrNull(bowlers.where((b) => b.playerId == playerId))?.name ??
+      'Bowler';
 
   PartnershipEntry? get activePartnership =>
       partnerships.isEmpty ? null : partnerships.last;
@@ -912,10 +917,7 @@ class LiveMatchController {
 
       switch (transition.effectiveOutcome) {
         case WheelOutcome.dot:
-          _recordLegalScoringDelivery(
-            0,
-            wasFreeHitSavedOut: landedSegment.outcome == WheelOutcome.out,
-          );
+          _recordLegalScoringDelivery(0);
           break;
         case WheelOutcome.one:
           _recordLegalScoringDelivery(1);
@@ -994,10 +996,7 @@ class LiveMatchController {
     }
   }
 
-  void _recordLegalScoringDelivery(
-    int runs, {
-    bool wasFreeHitSavedOut = false,
-  }) {
+  void _recordLegalScoringDelivery(int runs) {
     final inn = currentInnings;
     final striker = inn.striker!;
     final bowler = inn.currentBowler!;
@@ -1036,18 +1035,6 @@ class LiveMatchController {
       }
     }
 
-    final commentary = wasFreeHitSavedOut
-        ? 'Free Hit! Out overturned — dot ball.'
-        : switch (runs) {
-            0 => 'Dot ball. Good tight delivery.',
-            1 => 'Single run. Smart strike rotation.',
-            2 => 'Two runs. Quick running between the wickets.',
-            3 => 'Three runs! Excellent running from the batters.',
-            4 => "It's a boundary! Four.",
-            6 => "Huge! That's a massive six!",
-            _ => '$runs runs.',
-          };
-
     inn.ballsLog.add(
       BallEvent(
         overNumber: overNumber,
@@ -1056,9 +1043,8 @@ class LiveMatchController {
         runsAdded: runs,
         isLegal: true,
         isWicket: false,
-        bowlerName: bowler.name,
-        batterName: striker.name,
-        commentary: commentary,
+        bowlerId: bowler.playerId,
+        batterId: striker.playerId,
         scoreAfter: inn.runs,
         wicketsAfter: inn.wickets,
       ),
@@ -1108,11 +1094,8 @@ class LiveMatchController {
         runsAdded: 1,
         isLegal: false,
         isWicket: false,
-        bowlerName: bowler.name,
-        batterName: striker.name,
-        commentary: isWide
-            ? 'Wide ball. One extra run added.'
-            : 'No Ball! One extra run — next ball is a Free Hit!',
+        bowlerId: bowler.playerId,
+        batterId: striker.playerId,
         scoreAfter: inn.runs,
         wicketsAfter: inn.wickets,
       ),
@@ -1157,7 +1140,6 @@ class LiveMatchController {
 
     int? creditedFielderId;
     String dismissalText;
-    String commentary;
 
     switch (dismissalOutcome) {
       case WheelOutcome.bowled:
@@ -1165,7 +1147,6 @@ class LiveMatchController {
         striker.bowlerId = bowler.playerId;
         striker.dismissalType = 'bowled';
         dismissalText = 'b ${bowler.name}';
-        commentary = 'OUT! Clean bowled by ${bowler.name}!';
         break;
 
       case WheelOutcome.lbw:
@@ -1173,7 +1154,6 @@ class LiveMatchController {
         striker.bowlerId = bowler.playerId;
         striker.dismissalType = 'lbw';
         dismissalText = 'lbw b ${bowler.name}';
-        commentary = 'OUT! Plumb LBW to ${bowler.name}!';
         break;
 
       case WheelOutcome.stumped:
@@ -1185,11 +1165,8 @@ class LiveMatchController {
           creditedFielderId = wk.playerId;
           _incrementFielding(inn, wk.playerId, stumping: true);
           dismissalText = 'st ${wk.name} b ${bowler.name}';
-          commentary =
-              'OUT! Lightning stumping by ${wk.name} off ${bowler.name}!';
         } else {
           dismissalText = 'st WK b ${bowler.name}';
-          commentary = 'OUT! Stumped off ${bowler.name}!';
         }
         break;
 
@@ -1203,10 +1180,8 @@ class LiveMatchController {
         _incrementFielding(inn, fielder.playerId, catchTaken: true);
         if (fielder.playerId == bowler.playerId) {
           dismissalText = 'c & b ${bowler.name}';
-          commentary = 'OUT! Caught and bowled by ${bowler.name}!';
         } else {
           dismissalText = 'c ${fielder.name} b ${bowler.name}';
-          commentary = 'OUT! Caught by ${fielder.name} off ${bowler.name}!';
         }
         break;
 
@@ -1217,7 +1192,6 @@ class LiveMatchController {
         creditedFielderId = fielder.playerId;
         _incrementFielding(inn, fielder.playerId, runOut: true);
         dismissalText = 'run out (${fielder.name})';
-        commentary = 'OUT! Direct hit run out by ${fielder.name}!';
         break;
 
       default:
@@ -1225,7 +1199,6 @@ class LiveMatchController {
         striker.bowlerId = bowler.playerId;
         striker.dismissalType = 'bowled';
         dismissalText = 'b ${bowler.name}';
-        commentary = 'OUT! Wicket taken by ${bowler.name}!';
         break;
     }
 
@@ -1241,9 +1214,8 @@ class LiveMatchController {
         runsAdded: 0,
         isLegal: true,
         isWicket: true,
-        bowlerName: bowler.name,
-        batterName: striker.name,
-        commentary: commentary,
+        bowlerId: bowler.playerId,
+        batterId: striker.playerId,
         scoreAfter: inn.runs,
         wicketsAfter: inn.wickets,
       ),
@@ -1747,7 +1719,6 @@ class LiveMatchController {
       }
     }
 
-    // Stamp realistic single-match rating onto every player row
     for (final r in combined.values) {
       final didBat = (r['did_bat'] as int) == 1;
       final isNotOut = (r['is_not_out'] as int) == 1;

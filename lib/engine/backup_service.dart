@@ -98,7 +98,6 @@ class BackupService {
   static Future<BackupExportResult> exportFullBackup() async {
     final db = await DatabaseHelper.instance.database;
 
-    // 1. Collect universe counts & all referenced media paths before closing DB
     final activeYear = await DatabaseHelper.instance.getCurrentYear();
     final councilCntRows = await db.rawQuery(
       'SELECT COUNT(*) AS cnt FROM councils',
@@ -131,12 +130,13 @@ class BackupService {
     await collectPaths('tournament_editions', 'image_path');
     await collectPaths('awards', 'recipient_image');
 
-    // 2. Close SQLite cleanly so WAL/journal flushes 100% into score_sim.db
+    // Checkpoint WAL & close SQLite cleanly so 100% of writes flush into score_sim.db
     await DatabaseHelper.instance.closeDatabase();
 
     final dbFilePath = await DatabaseHelper.instance.getDatabaseFilePath();
     final dbFile = File(dbFilePath);
     if (!await dbFile.exists()) {
+      await DatabaseHelper.instance.database;
       throw Exception('Database file not found on device.');
     }
 
@@ -144,7 +144,6 @@ class BackupService {
     final archive = Archive();
     archive.addFile(ArchiveFile(_dbEntryName, dbBytes.length, dbBytes));
 
-    // 3. Embed every existing custom logo, player photo & tournament banner
     final Map<String, String> mediaMap = {};
     int mediaIdx = 1;
     for (final originalPath in imagePaths) {
@@ -161,12 +160,11 @@ class BackupService {
       mediaIdx++;
     }
 
-    // 4. Write manifest.json for version tracking & exact media path relinking
     final now = DateTime.now();
     final manifest = <String, dynamic>{
       'app': 'score_sim',
       'backup_format_version': 1,
-      'db_version': 10,
+      'db_version': DatabaseHelper.currentDbVersion,
       'exported_at': now.toIso8601String(),
       'active_year': activeYear,
       'councils_count': councilsCount,
@@ -179,7 +177,6 @@ class BackupService {
       ArchiveFile(_manifestEntryName, manifestBytes.length, manifestBytes),
     );
 
-    // 5. Encode into a single `.scoresim` ZIP file
     final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
 
     // Reopen DB immediately so the app stays live
@@ -280,7 +277,6 @@ class BackupService {
       } catch (_) {}
     }
 
-    // Prepare safety rollback copy of current DB before touching disk
     final dbFilePath = await DatabaseHelper.instance.getDatabaseFilePath();
     final dbFile = File(dbFilePath);
     final rollbackFile = File('$dbFilePath.rollback_tmp');
@@ -292,7 +288,6 @@ class BackupService {
     }
 
     try {
-      // Remove any stale WAL/SHM/Journal files before replacing score_sim.db
       for (final suffix in ['-wal', '-shm', '-journal']) {
         final stale = File('$dbFilePath$suffix');
         if (await stale.exists()) {
@@ -300,11 +295,9 @@ class BackupService {
         }
       }
 
-      // Write restored SQLite database
       await dbFile.parent.create(recursive: true);
       await dbFile.writeAsBytes(dbBytes, flush: true);
 
-      // Extract embedded media files into permanent app documents storage
       final appDocDir = await getApplicationDocumentsDirectory();
       final mediaDir = Directory(p.join(appDocDir.path, _mediaDirName));
       if (!await mediaDir.exists()) {
@@ -323,7 +316,6 @@ class BackupService {
         mediaRestoredCount++;
       }
 
-      // Build oldPath -> newLocalPath map for DB relinking
       final Map<String, String> pathRemap = {};
       for (final entry in originalToArchivePath.entries) {
         final newLocal = archiveToLocalPath[entry.value];
@@ -332,7 +324,6 @@ class BackupService {
         }
       }
 
-      // Reopen database (verifies integrity & runs onUpgrade if backup is from older DB version)
       final db = await DatabaseHelper.instance.database;
 
       if (pathRemap.isNotEmpty) {
@@ -356,7 +347,6 @@ class BackupService {
         });
       }
 
-      // Read back restored universe summary
       final activeYear = await DatabaseHelper.instance.getCurrentYear();
       final cCnt = await db.rawQuery('SELECT COUNT(*) AS cnt FROM councils');
       final tCnt = await db.rawQuery('SELECT COUNT(*) AS cnt FROM teams');
@@ -379,7 +369,6 @@ class BackupService {
         activeYear: activeYear,
       );
     } catch (e) {
-      // Automatic safety rollback if anything failed during restore
       await DatabaseHelper.instance.closeDatabase();
       if (await rollbackFile.exists()) {
         await rollbackFile.copy(dbFilePath);

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../engine/media_storage.dart';
 import '../database/database_helper.dart';
 import '../models/team.dart';
 import '../models/tournament.dart';
@@ -50,7 +51,13 @@ class _TournamentSettingsScreenState extends State<TournamentSettingsScreen> {
     final picker = ImagePicker();
     final image = await picker.pickImage(source: ImageSource.gallery);
     if (image != null) {
-      setState(() => _imagePath = image.path);
+      final saved = await MediaStorage.persistPickedImage(
+        image.path,
+        prefix: 'tournament',
+      );
+      if (saved != null && mounted) {
+        setState(() => _imagePath = saved);
+      }
     }
   }
 

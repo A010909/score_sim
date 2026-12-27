@@ -1,18 +1,20 @@
+import 'dart:convert';
+
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
-import 'dart:convert';
-
 import '../engine/awards_engine.dart';
+import '../engine/rating_engine.dart';
 import '../models/award.dart';
 import '../models/council.dart';
 import '../models/match.dart';
 import '../models/player.dart';
 import '../models/team.dart';
 import '../models/tournament.dart';
-import '../engine/rating_engine.dart';
 
 class DatabaseHelper {
+  static const int currentDbVersion = 1;
+
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
 
@@ -29,10 +31,18 @@ class DatabaseHelper {
     return join(dbPath, 'score_sim.db');
   }
 
-  /// Safely closes the active SQLite connection so pending writes flush to disk
-  /// before exporting or replacing `score_sim.db`.
+  /// Flushes WAL frames cleanly into `score_sim.db` before single-file export.
+  Future<void> checkpointWal() async {
+    if (_database == null) return;
+    try {
+      await _database!.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch (_) {}
+  }
+
+  /// Safely closes the active SQLite connection before exporting or replacing `score_sim.db`.
   Future<void> closeDatabase() async {
     if (_database != null) {
+      await checkpointWal();
       await _database!.close();
       _database = null;
     }
@@ -44,12 +54,17 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 10,
+      version: currentDbVersion,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
+      onOpen: (db) async {
+        await db.rawQuery('PRAGMA journal_mode = WAL');
+        await db.execute('PRAGMA synchronous = NORMAL');
+        await db.execute('PRAGMA temp_store = MEMORY');
+        await db.execute('PRAGMA cache_size = -16000');
+      },
       onCreate: _createDB,
-      onUpgrade: _upgradeDB,
     );
   }
 
@@ -64,62 +79,6 @@ class DatabaseHelper {
       )
     ''');
 
-    await _createTeamsTable(db);
-    await _createPlayersTables(db);
-    await _createAppSettingsTable(db);
-    await _createTournamentTables(db);
-    await _createTournamentGroupTables(db);
-    await _createMatchTables(db);
-    await _createCouncilRatingsAndIndexes(db);
-    await _createAwardsTable(db);
-  }
-
-  Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 2) {
-      await _createTeamsTable(db);
-    }
-    if (oldVersion < 3) {
-      await db.execute(
-        "ALTER TABLE teams ADD COLUMN short_name TEXT NOT NULL DEFAULT ''",
-      );
-    }
-    if (oldVersion < 4) {
-      await _createPlayersTables(db);
-    }
-    if (oldVersion < 5) {
-      await db.execute(
-        'ALTER TABLE councils ADD COLUMN founded_year INTEGER NOT NULL DEFAULT 2025',
-      );
-      await _createAppSettingsTable(db);
-      await _createTournamentTables(db);
-    }
-    if (oldVersion < 6) {
-      await _createTournamentGroupTables(db);
-    }
-    if (oldVersion < 7) {
-      await _createMatchTables(db);
-    }
-    if (oldVersion < 8) {
-      await db.execute('ALTER TABLE matches ADD COLUMN live_state_json TEXT');
-    }
-    if (oldVersion < 9) {
-      await db.execute(
-        'ALTER TABLE match_player_stats ADD COLUMN dot_balls_faced INTEGER NOT NULL DEFAULT 0',
-      );
-      await db.execute(
-        'ALTER TABLE match_player_stats ADD COLUMN dot_balls_bowled INTEGER NOT NULL DEFAULT 0',
-      );
-      await _createCouncilRatingsAndIndexes(db);
-      await _backfillDotBallsOnDb(db);
-      await _recalculateAllCouncilRatingsOnDb(db);
-    }
-    if (oldVersion < 10) {
-      await _createAwardsTable(db);
-      await AwardsEngine.backfillAllAwardsOnDb(db);
-    }
-  }
-
-  Future<void> _createTeamsTable(Database db) async {
     await db.execute('''
       CREATE TABLE teams (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -131,9 +90,7 @@ class DatabaseHelper {
         FOREIGN KEY (council_id) REFERENCES councils (id) ON DELETE CASCADE
       )
     ''');
-  }
 
-  Future<void> _createPlayersTables(Database db) async {
     await db.execute('''
       CREATE TABLE players (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -158,9 +115,7 @@ class DatabaseHelper {
         FOREIGN KEY (player_id) REFERENCES players (id) ON DELETE CASCADE
       )
     ''');
-  }
 
-  Future<void> _createAppSettingsTable(Database db) async {
     await db.execute('''
       CREATE TABLE app_settings (
         key TEXT PRIMARY KEY,
@@ -172,9 +127,7 @@ class DatabaseHelper {
       'key': 'current_year',
       'value': '2025',
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
-  }
 
-  Future<void> _createTournamentTables(Database db) async {
     await db.execute('''
       CREATE TABLE competitions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -199,9 +152,7 @@ class DatabaseHelper {
         FOREIGN KEY (winner_team_id) REFERENCES teams (id) ON DELETE SET NULL
       )
     ''');
-  }
 
-  Future<void> _createTournamentGroupTables(Database db) async {
     await db.execute('''
       CREATE TABLE edition_teams (
         edition_id INTEGER NOT NULL,
@@ -233,9 +184,7 @@ class DatabaseHelper {
         FOREIGN KEY (team_id) REFERENCES teams (id) ON DELETE CASCADE
       )
     ''');
-  }
 
-  Future<void> _createMatchTables(Database db) async {
     await db.execute('''
       CREATE TABLE matches (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -338,6 +287,101 @@ class DatabaseHelper {
         FOREIGN KEY (opponent_team_id) REFERENCES teams (id) ON DELETE CASCADE
       )
     ''');
+
+    await db.execute('''
+      CREATE TABLE council_ratings (
+        council_id INTEGER NOT NULL,
+        format TEXT NOT NULL,
+        category TEXT NOT NULL,
+        entity_id INTEGER NOT NULL,
+        rating REAL NOT NULL DEFAULT 0.0,
+        raw_ema REAL NOT NULL DEFAULT 0.0,
+        peak_rating REAL NOT NULL DEFAULT 0.0,
+        matches_counted INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (council_id, format, category, entity_id),
+        FOREIGN KEY (council_id) REFERENCES councils (id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE awards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        council_id INTEGER NOT NULL,
+        year INTEGER NOT NULL,
+        edition_id INTEGER,
+        edition_name TEXT,
+        format TEXT NOT NULL DEFAULT 'all',
+        scope TEXT NOT NULL,
+        award_type TEXT NOT NULL,
+        award_title TEXT NOT NULL,
+        recipient_type TEXT NOT NULL,
+        recipient_id INTEGER NOT NULL,
+        recipient_name TEXT NOT NULL,
+        recipient_sub TEXT NOT NULL DEFAULT '',
+        recipient_image TEXT,
+        recipient_jersey INTEGER NOT NULL DEFAULT 0,
+        stat_headline TEXT NOT NULL,
+        stat_details TEXT NOT NULL,
+        prestige_rank INTEGER NOT NULL DEFAULT 50,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (council_id) REFERENCES councils (id) ON DELETE CASCADE,
+        FOREIGN KEY (edition_id) REFERENCES tournament_editions (id) ON DELETE CASCADE
+      )
+    ''');
+
+    // 17 Composite Indexes tuned for 20,000+ matches (~440,000+ player stat rows)
+    await db.execute(
+      'CREATE INDEX idx_matches_edition_status ON matches (edition_id, status)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_matches_year_format ON matches (year, format, status)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_matches_team_a ON matches (team_a_id, status)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_matches_team_b ON matches (team_b_id, status)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_matches_potm ON matches (potm_player_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_matches_edition_points ON matches (edition_id, group_id, counts_for_points, status)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_match_innings_match ON match_innings (match_id, is_super_over)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_match_innings_batting ON match_innings (batting_team_id, is_super_over)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_mps_match ON match_player_stats (match_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_mps_player ON match_player_stats (player_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_mps_team ON match_player_stats (team_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_mps_team_player ON match_player_stats (team_id, player_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_mps_player_opp ON match_player_stats (player_id, opponent_team_id)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_mps_match_rating ON match_player_stats (match_rating DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_council_ratings_lookup ON council_ratings (council_id, format, category, rating DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_awards_council_year ON awards (council_id, year DESC, prestige_rank ASC)',
+    );
+    await db.execute(
+      'CREATE INDEX idx_awards_recipient ON awards (recipient_type, recipient_id)',
+    );
   }
 
   // --- App-Level Calendar Year Operations ---
@@ -434,7 +478,14 @@ class DatabaseHelper {
 
   Future<int> deleteTeam(int id) async {
     final db = await database;
-    return await db.delete('teams', where: 'id = ?', whereArgs: [id]);
+    return await db.transaction((txn) async {
+      await txn.delete(
+        'council_ratings',
+        where: "category = 'team' AND entity_id = ?",
+        whereArgs: [id],
+      );
+      return await txn.delete('teams', where: 'id = ?', whereArgs: [id]);
+    });
   }
 
   // --- Global Player & Squad Operations ---
@@ -469,7 +520,18 @@ class DatabaseHelper {
 
   Future<int> deletePlayerPermanently(int playerId) async {
     final db = await database;
-    return await db.delete('players', where: 'id = ?', whereArgs: [playerId]);
+    return await db.transaction((txn) async {
+      await txn.delete(
+        'council_ratings',
+        where: "category IN ('batting', 'bowling', 'all_rounder') AND entity_id = ?",
+        whereArgs: [playerId],
+      );
+      return await txn.delete(
+        'players',
+        where: 'id = ?',
+        whereArgs: [playerId],
+      );
+    });
   }
 
   Future<bool> addPlayerToTeam(int teamId, int playerId) async {
@@ -707,11 +769,29 @@ class DatabaseHelper {
 
   Future<int> deleteTournamentEdition(int editionId) async {
     final db = await database;
-    return await db.delete(
+    final meta = await db.rawQuery(
+      '''
+      SELECT DISTINCT c.council_id, m.format
+      FROM matches m
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      WHERE m.edition_id = ? AND m.status IN ('completed', 'abandoned')
+    ''',
+      [editionId],
+    );
+
+    final deleted = await db.delete(
       'tournament_editions',
       where: 'id = ?',
       whereArgs: [editionId],
     );
+
+    for (final row in meta) {
+      final councilId = (row['council_id'] as num).toInt();
+      final fmt = CricketFormat.fromString((row['format'] as String?) ?? 't20');
+      await _recalculateCouncilRatingsOnDb(db, councilId, fmt);
+    }
+    return deleted;
   }
 
   // --- Participating Teams (Edition Teams) Operations ---
@@ -720,12 +800,12 @@ class DatabaseHelper {
     final db = await database;
     final result = await db.rawQuery(
       '''
-    SELECT t.*, et.edition_id, et.qualification_status
-    FROM teams t
-    INNER JOIN edition_teams et ON t.id = et.team_id
-    WHERE et.edition_id = ?
-    ORDER BY t.name ASC
-  ''',
+      SELECT t.*, et.edition_id, et.qualification_status
+      FROM teams t
+      INNER JOIN edition_teams et ON t.id = et.team_id
+      WHERE et.edition_id = ?
+      ORDER BY t.name ASC
+    ''',
       [editionId],
     );
 
@@ -856,12 +936,12 @@ class DatabaseHelper {
       final groupId = row['id'] as int;
       final teamRows = await db.rawQuery(
         '''
-      SELECT t.*, tgt.group_id, tgt.qualification_status
-      FROM teams t
-      INNER JOIN tournament_group_teams tgt ON t.id = tgt.team_id
-      WHERE tgt.group_id = ?
-      ORDER BY t.name ASC
-    ''',
+        SELECT t.*, tgt.group_id, tgt.qualification_status
+        FROM teams t
+        INNER JOIN tournament_group_teams tgt ON t.id = tgt.team_id
+        WHERE tgt.group_id = ?
+        ORDER BY t.name ASC
+      ''',
         [groupId],
       );
 
@@ -1071,6 +1151,7 @@ class DatabaseHelper {
     );
   }
 
+  /// Batched single-pass query (zero N+1 queries per match).
   Future<List<CricketMatch>> getMatchesByEdition(int editionId) async {
     final db = await database;
     final rows = await db.rawQuery(
@@ -1099,26 +1180,40 @@ class DatabaseHelper {
       [editionId],
     );
 
+    if (rows.isEmpty) return [];
+
+    // Fetch all main-match innings for this edition in ONE batched query
+    final allInningsRows = await db.rawQuery(
+      '''
+      SELECT mi.match_id, mi.batting_team_id, mi.runs, mi.wickets, mi.balls_bowled
+      FROM match_innings mi
+      INNER JOIN matches m ON mi.match_id = m.id
+      WHERE m.edition_id = ? AND mi.is_super_over = 0
+      ORDER BY mi.match_id ASC, mi.innings_number ASC
+    ''',
+      [editionId],
+    );
+
+    final Map<int, DbRowList> inningsByMatch = {};
+    for (final ir in allInningsRows) {
+      final mid = (ir['match_id'] as num).toInt();
+      inningsByMatch.putIfAbsent(mid, () => <DbRow>[]).add(ir);
+    }
+
     final matches = <CricketMatch>[];
     for (final row in rows) {
-      final matchId = row['id'] as int;
-      final teamAId = row['team_a_id'] as int;
-      final teamBId = row['team_b_id'] as int;
-
-      final inningsRows = await db.query(
-        'match_innings',
-        where: 'match_id = ? AND is_super_over = 0',
-        whereArgs: [matchId],
-        orderBy: 'innings_number ASC',
-      );
+      final matchId = (row['id'] as num).toInt();
+      final teamAId = (row['team_a_id'] as num).toInt();
+      final teamBId = (row['team_b_id'] as num).toInt();
 
       String? scoreA;
       String? scoreB;
+      final inningsRows = inningsByMatch[matchId] ?? const [];
       for (final inn in inningsRows) {
-        final batId = inn['batting_team_id'] as int;
-        final runs = inn['runs'] as int;
-        final wickets = inn['wickets'] as int;
-        final balls = inn['balls_bowled'] as int;
+        final batId = (inn['batting_team_id'] as num).toInt();
+        final runs = (inn['runs'] as num?)?.toInt() ?? 0;
+        final wickets = (inn['wickets'] as num?)?.toInt() ?? 0;
+        final balls = (inn['balls_bowled'] as num?)?.toInt() ?? 0;
         final formatted =
             '$runs-$wickets (${CricketMatch.formatBallsAsOvers(balls)})';
         if (batId == teamAId) {
@@ -1133,17 +1228,15 @@ class DatabaseHelper {
           row['status'] == 'ongoing' &&
           row['live_state_json'] != null) {
         try {
-          final decoded = jsonDecode(
-            row['live_state_json'] as String,
-          ) as Map<String, dynamic>;
-          final liveInnings = (decoded['innings'] as List<dynamic>? ?? []);
+          final decoded = jsonDecode(row['live_state_json'] as String) as DbRow;
+          final liveInnings = decoded['innings'] as List<dynamic>? ?? [];
           for (final item in liveInnings) {
-            final inn = item as Map<String, dynamic>;
-            if ((inn['isSuperOver'] as bool? ?? false)) continue;
-            final batId = inn['battingTeamId'] as int;
-            final runs = inn['runs'] as int? ?? 0;
-            final wkts = inn['wickets'] as int? ?? 0;
-            final balls = inn['legalBalls'] as int? ?? 0;
+            final inn = item as DbRow;
+            if (inn['isSuperOver'] as bool? ?? false) continue;
+            final batId = (inn['battingTeamId'] as num).toInt();
+            final runs = (inn['runs'] as num?)?.toInt() ?? 0;
+            final wkts = (inn['wickets'] as num?)?.toInt() ?? 0;
+            final balls = (inn['legalBalls'] as num?)?.toInt() ?? 0;
             final formatted =
                 '$runs-$wkts (${CricketMatch.formatBallsAsOvers(balls)})';
             if (batId == teamAId) {
@@ -1203,13 +1296,13 @@ class DatabaseHelper {
     final db = await database;
     final meta = await db.rawQuery(
       '''
-    SELECT c.council_id, m.format, m.status
-    FROM matches m
-    INNER JOIN tournament_editions te ON m.edition_id = te.id
-    INNER JOIN competitions c ON te.competition_id = c.id
-    WHERE m.id = ?
-    LIMIT 1
-  ''',
+      SELECT c.council_id, m.format, m.status
+      FROM matches m
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      WHERE m.id = ?
+      LIMIT 1
+    ''',
       [matchId],
     );
 
@@ -1238,21 +1331,21 @@ class DatabaseHelper {
     final db = await database;
     final rows = await db.rawQuery(
       '''
-    SELECT m.*,
-           ta.name AS team_a_name,
-           ta.short_name AS team_a_short,
-           ta.logo_path AS team_a_logo,
-           tb.name AS team_b_name,
-           tb.short_name AS team_b_short,
-           tb.logo_path AS team_b_logo,
-           tw.name AS winner_team_name
-    FROM matches m
-    INNER JOIN teams ta ON m.team_a_id = ta.id
-    INNER JOIN teams tb ON m.team_b_id = tb.id
-    LEFT JOIN teams tw ON m.winner_team_id = tw.id
-    WHERE m.id = ?
-    LIMIT 1
-  ''',
+      SELECT m.*,
+             ta.name AS team_a_name,
+             ta.short_name AS team_a_short,
+             ta.logo_path AS team_a_logo,
+             tb.name AS team_b_name,
+             tb.short_name AS team_b_short,
+             tb.logo_path AS team_b_logo,
+             tw.name AS winner_team_name
+      FROM matches m
+      INNER JOIN teams ta ON m.team_a_id = ta.id
+      INNER JOIN teams tb ON m.team_b_id = tb.id
+      LEFT JOIN teams tw ON m.winner_team_id = tw.id
+      WHERE m.id = ?
+      LIMIT 1
+    ''',
       [matchId],
     );
     if (rows.isEmpty) return null;
@@ -1263,12 +1356,12 @@ class DatabaseHelper {
     final db = await database;
     final rows = await db.rawQuery(
       '''
-    SELECT p.*, ms.team_id, ms.is_captain, ms.is_vice_captain, ms.is_wk
-    FROM players p
-    INNER JOIN match_squads ms ON p.id = ms.player_id
-    WHERE ms.match_id = ? AND ms.team_id = ? AND ms.is_playing_xi = 1
-    ORDER BY p.name ASC
-  ''',
+      SELECT p.*, ms.team_id, ms.is_captain, ms.is_vice_captain, ms.is_wk
+      FROM players p
+      INNER JOIN match_squads ms ON p.id = ms.player_id
+      WHERE ms.match_id = ? AND ms.team_id = ? AND ms.is_playing_xi = 1
+      ORDER BY p.name ASC
+    ''',
       [matchId, teamId],
     );
     return rows.map((m) => TeamPlayer.fromJoinedMap(m)).toList();
@@ -1297,8 +1390,8 @@ class DatabaseHelper {
     return rows.first['live_state_json'] as String?;
   }
 
-  /// Commits match status, innings totals, and official player stats atomically
-  /// strictly when a match ends (`completed` or `abandoned`).
+  /// Commits match status, innings totals, official player stats, and O(1) incremental
+  /// ICC ratings atomically when a match finishes (`completed` or `abandoned`).
   Future<void> finalizeMatch({
     required int matchId,
     required MatchStatus status,
@@ -1351,32 +1444,39 @@ class DatabaseHelper {
     await recalculateRatingsForMatch(matchId);
   }
 
-  /// Computes live M, W, L, N, P & exact ICC NRR for unified or group tables.
-  /// Standard Points: Win = 2 (incl. Super Over), Tie / No Result = 1, Loss = 0.
+  /// Batched standings & exact ICC NRR computation (zero N+1 queries).
   Future<StandingMap> _computeStandingsMap(
     Database db, {
     required int editionId,
     int? groupId,
   }) async {
     final whereClause = groupId != null
-        ? "edition_id = ? AND group_id = ? AND counts_for_points = 1 AND status IN ('completed', 'abandoned')"
-        : "edition_id = ? AND counts_for_points = 1 AND status IN ('completed', 'abandoned')";
+        ? "m.edition_id = ? AND m.group_id = ? AND m.counts_for_points = 1 AND m.status IN ('completed', 'abandoned')"
+        : "m.edition_id = ? AND m.counts_for_points = 1 AND m.status IN ('completed', 'abandoned')";
     final whereArgs = groupId != null ? [editionId, groupId] : [editionId];
 
-    final matchRows = await db.query(
-      'matches',
-      columns: [
-        'id',
-        'team_a_id',
-        'team_b_id',
-        'overs_limit',
-        'status',
-        'result_type',
-        'winner_team_id',
-      ],
-      where: whereClause,
-      whereArgs: whereArgs,
-    );
+    final matchRows = await db.rawQuery('''
+      SELECT m.id, m.team_a_id, m.team_b_id, m.overs_limit,
+             m.status, m.result_type, m.winner_team_id
+      FROM matches m
+      WHERE $whereClause
+    ''', whereArgs);
+
+    if (matchRows.isEmpty) return {};
+
+    final allInnings = await db.rawQuery('''
+      SELECT mi.match_id, mi.batting_team_id, mi.bowling_team_id,
+             mi.runs, mi.balls_bowled, mi.is_all_out
+      FROM match_innings mi
+      INNER JOIN matches m ON mi.match_id = m.id
+      WHERE $whereClause AND mi.is_super_over = 0
+    ''', whereArgs);
+
+    final Map<int, DbRowList> inningsByMatch = {};
+    for (final ir in allInnings) {
+      final mid = (ir['match_id'] as num).toInt();
+      inningsByMatch.putIfAbsent(mid, () => <DbRow>[]).add(ir);
+    }
 
     final StandingMap acc = {};
     _TeamStandingAcc getTeam(int teamId) =>
@@ -1419,12 +1519,7 @@ class DatabaseHelper {
         a.lost++;
       }
 
-      final inningsRows = await db.query(
-        'match_innings',
-        where: 'match_id = ? AND is_super_over = 0',
-        whereArgs: [matchId],
-      );
-
+      final inningsRows = inningsByMatch[matchId] ?? const [];
       for (final inn in inningsRows) {
         final batId = (inn['batting_team_id'] as num).toInt();
         final bowlId = (inn['bowling_team_id'] as num).toInt();
@@ -1521,165 +1616,132 @@ class DatabaseHelper {
     );
   }
 
-  // --- DB v9: Council Ratings Table, Indexes & Backfill ---
-
-  Future<void> _createCouncilRatingsAndIndexes(Database db) async {
-    await db.execute('''
-    CREATE TABLE IF NOT EXISTS council_ratings (
-      council_id INTEGER NOT NULL,
-      format TEXT NOT NULL,
-      category TEXT NOT NULL,
-      entity_id INTEGER NOT NULL,
-      rating REAL NOT NULL DEFAULT 0.0,
-      peak_rating REAL NOT NULL DEFAULT 0.0,
-      matches_counted INTEGER NOT NULL DEFAULT 0,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (council_id, format, category, entity_id),
-      FOREIGN KEY (council_id) REFERENCES councils (id) ON DELETE CASCADE
-    )
-  ''');
-
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_matches_edition_status ON matches (edition_id, status)',
-    );
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_matches_year_format ON matches (year, format, status)',
-    );
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_match_innings_match ON match_innings (match_id, is_super_over)',
-    );
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_mps_match ON match_player_stats (match_id)',
-    );
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_mps_player ON match_player_stats (player_id)',
-    );
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_mps_team ON match_player_stats (team_id)',
-    );
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_council_ratings_lookup ON council_ratings (council_id, format, category, rating DESC)',
-    );
-  }
-
-  /// Reconstructs dot_balls_faced & dot_balls_bowled from live_state_json for pre-v9 matches.
-  Future<void> _backfillDotBallsOnDb(Database db) async {
-    final rows = await db.query(
-      'matches',
-      columns: ['id', 'live_state_json'],
-      where: "status IN ('completed', 'abandoned') AND live_state_json IS NOT NULL",
-    );
-
-    for (final row in rows) {
-      final matchId = (row['id'] as num).toInt();
-      final raw = row['live_state_json'] as String?;
-      if (raw == null || raw.isEmpty) continue;
-
-      try {
-        final decoded = jsonDecode(raw) as DbRow;
-        final inningsList = decoded['innings'] as List<dynamic>? ?? [];
-        final Map<String, int> dotsFaced = {};
-        final Map<String, int> dotsBowled = {};
-
-        for (final item in inningsList) {
-          final inn = item as DbRow;
-          if (inn['isSuperOver'] as bool? ?? false) continue;
-
-          final batTeamId = (inn['battingTeamId'] as num).toInt();
-          final bowlTeamId = (inn['bowlingTeamId'] as num).toInt();
-
-          final Map<String, int> batterNameToId = {};
-          for (final b in (inn['batters'] as List<dynamic>? ?? [])) {
-            final bm = b as DbRow;
-            batterNameToId[bm['name'] as String] = (bm['playerId'] as num)
-                .toInt();
-          }
-
-          final Map<String, int> bowlerNameToId = {};
-          for (final bw in (inn['bowlers'] as List<dynamic>? ?? [])) {
-            final bwm = bw as DbRow;
-            bowlerNameToId[bwm['name'] as String] = (bwm['playerId'] as num)
-                .toInt();
-          }
-
-          for (final ev in (inn['ballsLog'] as List<dynamic>? ?? [])) {
-            final em = ev as DbRow;
-            final isLegal = em['isLegal'] as bool? ?? true;
-            final runsAdded = (em['runsAdded'] as num?)?.toInt() ?? 0;
-            if (!isLegal || runsAdded != 0) continue;
-
-            final batterId = batterNameToId[em['batterName'] as String? ?? ''];
-            if (batterId != null) {
-              final k = '${batTeamId}_$batterId';
-              dotsFaced[k] = (dotsFaced[k] ?? 0) + 1;
-            }
-            final bowlerId = bowlerNameToId[em['bowlerName'] as String? ?? ''];
-            if (bowlerId != null) {
-              final k = '${bowlTeamId}_$bowlerId';
-              dotsBowled[k] = (dotsBowled[k] ?? 0) + 1;
-            }
-          }
-        }
-
-        final allKeys = <String>{...dotsFaced.keys, ...dotsBowled.keys};
-        for (final k in allKeys) {
-          final parts = k.split('_');
-          final teamId = int.parse(parts[0]);
-          final playerId = int.parse(parts[1]);
-          await db.update(
-            'match_player_stats',
-            {
-              'dot_balls_faced': dotsFaced[k] ?? 0,
-              'dot_balls_bowled': dotsBowled[k] ?? 0,
-            },
-            where: 'match_id = ? AND team_id = ? AND player_id = ?',
-            whereArgs: [matchId, teamId, playerId],
-          );
-        }
-      } catch (_) {}
-    }
-  }
+  // --- O(1) Incremental ICC Ratings Update & Full Replay Fallback ---
 
   Future<void> recalculateRatingsForMatch(int matchId) async {
     final db = await database;
-    final rows = await db.rawQuery(
+    final matchRows = await db.rawQuery(
       '''
-    SELECT c.council_id, m.format
-    FROM matches m
-    INNER JOIN tournament_editions te ON m.edition_id = te.id
-    INNER JOIN competitions c ON te.competition_id = c.id
-    WHERE m.id = ?
-    LIMIT 1
-  ''',
+      SELECT m.id, m.team_a_id, m.team_b_id, m.status,
+             m.result_type, m.winner_team_id, m.match_stage,
+             m.format, c.council_id
+      FROM matches m
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      WHERE m.id = ?
+      LIMIT 1
+    ''',
       [matchId],
     );
-    if (rows.isEmpty) return;
+    if (matchRows.isEmpty) return;
 
-    final councilId = (rows.first['council_id'] as num).toInt();
-    final format = CricketFormat.fromString(
-      (rows.first['format'] as String?) ?? 't20',
+    final m = matchRows.first;
+    final councilId = (m['council_id'] as num).toInt();
+    final format = CricketFormat.fromString((m['format'] as String?) ?? 't20');
+    final teamAId = (m['team_a_id'] as num).toInt();
+    final teamBId = (m['team_b_id'] as num).toInt();
+
+    final playerRows = await db.query(
+      'match_player_stats',
+      where: 'match_id = ?',
+      whereArgs: [matchId],
     );
-    await _recalculateCouncilRatingsOnDb(db, councilId, format);
-  }
 
-  Future<void> _recalculateAllCouncilRatingsOnDb(Database db) async {
-    final pairs = await db.rawQuery('''
-    SELECT DISTINCT c.council_id, m.format
-    FROM matches m
-    INNER JOIN tournament_editions te ON m.edition_id = te.id
-    INNER JOIN competitions c ON te.competition_id = c.id
-    WHERE m.status IN ('completed', 'abandoned')
-  ''');
+    final inningsRows = await db.query(
+      'match_innings',
+      where: 'match_id = ? AND is_super_over = 0',
+      whereArgs: [matchId],
+      orderBy: 'innings_number ASC',
+    );
 
-    for (final p in pairs) {
-      final councilId = (p['council_id'] as num).toInt();
-      final format = CricketFormat.fromString(
-        (p['format'] as String?) ?? 't20',
-      );
-      await _recalculateCouncilRatingsOnDb(db, councilId, format);
+    final Set<int> playedIds = {
+      for (final r in playerRows) (r['player_id'] as num).toInt(),
+    };
+
+    // Find previously-active players for Team A / Team B in this council+format for 1.5% decay
+    final knownRows = await db.rawQuery(
+      '''
+      SELECT DISTINCT mps.player_id
+      FROM match_player_stats mps
+      INNER JOIN matches m2 ON mps.match_id = m2.id
+      INNER JOIN tournament_editions te ON m2.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      WHERE c.council_id = ?
+        AND m2.format = ?
+        AND mps.team_id IN (?, ?)
+        AND m2.status IN ('completed', 'abandoned')
+        AND m2.id != ?
+    ''',
+      [councilId, format.name, teamAId, teamBId, matchId],
+    );
+
+    final Set<int> inactiveIds = {
+      for (final r in knownRows) (r['player_id'] as num).toInt(),
+    }..removeAll(playedIds);
+
+    // Load only the relevant existing council_ratings rows (chunk-safe)
+    final Map<String, CouncilRatingRecord> existingMap = {};
+
+    final teamRatingRows = await db.query(
+      'council_ratings',
+      where: "council_id = ? AND format = ? AND category = 'team' AND entity_id IN (?, ?)",
+      whereArgs: [councilId, format.name, teamAId, teamBId],
+    );
+    for (final row in teamRatingRows) {
+      final rec = CouncilRatingRecord.fromDbRow(row);
+      existingMap[rec.lookupKey] = rec;
     }
+
+    final allPlayerIds = <int>{...playedIds, ...inactiveIds}.toList();
+    const chunkSize = 400;
+    for (int i = 0; i < allPlayerIds.length; i += chunkSize) {
+      final end = (i + chunkSize < allPlayerIds.length)
+          ? i + chunkSize
+          : allPlayerIds.length;
+      final chunk = allPlayerIds.sublist(i, end);
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final pRatingRows = await db.rawQuery(
+        '''
+        SELECT *
+        FROM council_ratings
+        WHERE council_id = ?
+          AND format = ?
+          AND category IN ('batting', 'bowling', 'all_rounder')
+          AND entity_id IN ($placeholders)
+      ''',
+        [councilId, format.name, ...chunk],
+      );
+      for (final row in pRatingRows) {
+        final rec = CouncilRatingRecord.fromDbRow(row);
+        existingMap[rec.lookupKey] = rec;
+      }
+    }
+
+    final updatedRecords = RatingEngine.applyIncrementalMatchUpdate(
+      councilId: councilId,
+      format: format,
+      matchRow: m,
+      matchPlayerRows: playerRows,
+      matchInningsRows: inningsRows,
+      existingRatings: existingMap,
+      inactivePlayerIds: inactiveIds,
+    );
+
+    if (updatedRecords.isEmpty) return;
+
+    final now = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      for (final rec in updatedRecords) {
+        await txn.insert(
+          'council_ratings',
+          rec.toDbRow(now),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
   }
 
+  /// Full replay fallback — invoked only when deleting a finalized match or tournament.
   Future<void> _recalculateCouncilRatingsOnDb(
     Database db,
     int councilId,
@@ -1687,16 +1749,16 @@ class DatabaseHelper {
   ) async {
     final matchRows = await db.rawQuery(
       '''
-    SELECT m.id, m.team_a_id, m.team_b_id, m.status,
-           m.result_type, m.winner_team_id, m.match_stage
-    FROM matches m
-    INNER JOIN tournament_editions te ON m.edition_id = te.id
-    INNER JOIN competitions c ON te.competition_id = c.id
-    WHERE c.council_id = ?
-      AND m.format = ?
-      AND m.status IN ('completed', 'abandoned')
-    ORDER BY COALESCE(m.completed_at, m.created_at) ASC, m.id ASC
-  ''',
+      SELECT m.id, m.team_a_id, m.team_b_id, m.status,
+             m.result_type, m.winner_team_id, m.match_stage
+      FROM matches m
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      WHERE c.council_id = ?
+        AND m.format = ?
+        AND m.status IN ('completed', 'abandoned')
+      ORDER BY COALESCE(m.completed_at, m.created_at) ASC, m.id ASC
+    ''',
       [councilId, format.name],
     );
 
@@ -1706,15 +1768,15 @@ class DatabaseHelper {
     if (matchRows.isNotEmpty) {
       final statRows = await db.rawQuery(
         '''
-      SELECT mps.*
-      FROM match_player_stats mps
-      INNER JOIN matches m ON mps.match_id = m.id
-      INNER JOIN tournament_editions te ON m.edition_id = te.id
-      INNER JOIN competitions c ON te.competition_id = c.id
-      WHERE c.council_id = ?
-        AND m.format = ?
-        AND m.status IN ('completed', 'abandoned')
-    ''',
+        SELECT mps.*
+        FROM match_player_stats mps
+        INNER JOIN matches m ON mps.match_id = m.id
+        INNER JOIN tournament_editions te ON m.edition_id = te.id
+        INNER JOIN competitions c ON te.competition_id = c.id
+        WHERE c.council_id = ?
+          AND m.format = ?
+          AND m.status IN ('completed', 'abandoned')
+      ''',
         [councilId, format.name],
       );
       for (final sr in statRows) {
@@ -1724,17 +1786,17 @@ class DatabaseHelper {
 
       final innRows = await db.rawQuery(
         '''
-      SELECT mi.*
-      FROM match_innings mi
-      INNER JOIN matches m ON mi.match_id = m.id
-      INNER JOIN tournament_editions te ON m.edition_id = te.id
-      INNER JOIN competitions c ON te.competition_id = c.id
-      WHERE c.council_id = ?
-        AND m.format = ?
-        AND m.status IN ('completed', 'abandoned')
-        AND mi.is_super_over = 0
-      ORDER BY mi.innings_number ASC
-    ''',
+        SELECT mi.*
+        FROM match_innings mi
+        INNER JOIN matches m ON mi.match_id = m.id
+        INNER JOIN tournament_editions te ON m.edition_id = te.id
+        INNER JOIN competitions c ON te.competition_id = c.id
+        WHERE c.council_id = ?
+          AND m.format = ?
+          AND m.status IN ('completed', 'abandoned')
+          AND mi.is_super_over = 0
+        ORDER BY mi.innings_number ASC
+      ''',
         [councilId, format.name],
       );
       for (final ir in innRows) {
@@ -1764,42 +1826,7 @@ class DatabaseHelper {
     });
   }
 
-  // --- DB v10: Frozen Awards & Hall of Fame Operations ---
-
-  Future<void> _createAwardsTable(Database db) async {
-    await db.execute('''
-    CREATE TABLE IF NOT EXISTS awards (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      council_id INTEGER NOT NULL,
-      year INTEGER NOT NULL,
-      edition_id INTEGER,
-      edition_name TEXT,
-      format TEXT NOT NULL DEFAULT 'all',
-      scope TEXT NOT NULL,
-      award_type TEXT NOT NULL,
-      award_title TEXT NOT NULL,
-      recipient_type TEXT NOT NULL,
-      recipient_id INTEGER NOT NULL,
-      recipient_name TEXT NOT NULL,
-      recipient_sub TEXT NOT NULL DEFAULT '',
-      recipient_image TEXT,
-      recipient_jersey INTEGER NOT NULL DEFAULT 0,
-      stat_headline TEXT NOT NULL,
-      stat_details TEXT NOT NULL,
-      prestige_rank INTEGER NOT NULL DEFAULT 50,
-      created_at TEXT NOT NULL,
-      FOREIGN KEY (council_id) REFERENCES councils (id) ON DELETE CASCADE,
-      FOREIGN KEY (edition_id) REFERENCES tournament_editions (id) ON DELETE CASCADE
-    )
-  ''');
-
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_awards_council_year ON awards (council_id, year DESC, prestige_rank ASC)',
-    );
-    await db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_awards_recipient ON awards (recipient_type, recipient_id)',
-    );
-  }
+  // --- Frozen Awards & Hall of Fame Operations ---
 
   /// Freezes format-separated Annual Awards for every active council in [closingYear],
   /// then advances the global app calendar to [closingYear + 1].
@@ -1807,13 +1834,13 @@ class DatabaseHelper {
     final db = await database;
     final activeCouncils = await db.rawQuery(
       '''
-    SELECT DISTINCT c.council_id
-    FROM matches m
-    INNER JOIN tournament_editions te ON m.edition_id = te.id
-    INNER JOIN competitions c ON te.competition_id = c.id
-    WHERE m.year = ?
-      AND m.status IN ('completed', 'abandoned')
-  ''',
+      SELECT DISTINCT c.council_id
+      FROM matches m
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      WHERE m.year = ?
+        AND m.status IN ('completed', 'abandoned')
+    ''',
       [closingYear],
     );
 
@@ -1837,15 +1864,15 @@ class DatabaseHelper {
     final db = await database;
     final rows = await db.rawQuery(
       '''
-    SELECT a.*, c.name AS council_name
-    FROM awards a
-    INNER JOIN councils c ON a.council_id = c.id
-    WHERE a.council_id = ?
-    ORDER BY a.year DESC,
-             CASE a.scope WHEN 'annual' THEN 0 ELSE 1 END,
-             a.prestige_rank ASC,
-             a.id ASC
-  ''',
+      SELECT a.*, c.name AS council_name
+      FROM awards a
+      INNER JOIN councils c ON a.council_id = c.id
+      WHERE a.council_id = ?
+      ORDER BY a.year DESC,
+               CASE a.scope WHEN 'annual' THEN 0 ELSE 1 END,
+               a.prestige_rank ASC,
+               a.id ASC
+    ''',
       [councilId],
     );
     return rows.map((m) => AwardRecord.fromMap(m)).toList();
@@ -1855,12 +1882,12 @@ class DatabaseHelper {
     final db = await database;
     final rows = await db.rawQuery(
       '''
-    SELECT a.*, c.name AS council_name
-    FROM awards a
-    INNER JOIN councils c ON a.council_id = c.id
-    WHERE a.edition_id = ?
-    ORDER BY a.prestige_rank ASC, a.id ASC
-  ''',
+      SELECT a.*, c.name AS council_name
+      FROM awards a
+      INNER JOIN councils c ON a.council_id = c.id
+      WHERE a.edition_id = ?
+      ORDER BY a.prestige_rank ASC, a.id ASC
+    ''',
       [editionId],
     );
     return rows.map((m) => AwardRecord.fromMap(m)).toList();
@@ -1870,12 +1897,12 @@ class DatabaseHelper {
     final db = await database;
     final rows = await db.rawQuery(
       '''
-    SELECT a.*, c.name AS council_name
-    FROM awards a
-    INNER JOIN councils c ON a.council_id = c.id
-    WHERE a.recipient_type = 'player' AND a.recipient_id = ?
-    ORDER BY a.year DESC, a.prestige_rank ASC, a.id DESC
-  ''',
+      SELECT a.*, c.name AS council_name
+      FROM awards a
+      INNER JOIN councils c ON a.council_id = c.id
+      WHERE a.recipient_type = 'player' AND a.recipient_id = ?
+      ORDER BY a.year DESC, a.prestige_rank ASC, a.id DESC
+    ''',
       [playerId],
     );
     return rows.map((m) => AwardRecord.fromMap(m)).toList();

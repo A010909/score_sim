@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
-
+import '../engine/media_storage.dart';
 import 'player_profile_screen.dart';
 import '../database/database_helper.dart';
 import '../engine/stats_repository.dart';
@@ -302,7 +302,14 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                               source: ImageSource.gallery,
                             );
                             if (image != null) {
-                              setSheetState(() => pickedPhotoPath = image.path);
+                              final saved =
+                                  await MediaStorage.persistPickedImage(
+                                    image.path,
+                                    prefix: 'player',
+                                  );
+                              if (saved != null) {
+                                setSheetState(() => pickedPhotoPath = saved);
+                              }
                             }
                           },
                           child: Container(

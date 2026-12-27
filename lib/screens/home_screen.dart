@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../engine/media_storage.dart';
 import '../database/database_helper.dart';
 import '../engine/backup_service.dart';
 import '../models/council.dart';
@@ -393,7 +394,13 @@ class _HomeScreenState extends State<HomeScreen> {
                           source: ImageSource.gallery,
                         );
                         if (image != null) {
-                          setSheetState(() => pickedLogoPath = image.path);
+                          final saved = await MediaStorage.persistPickedImage(
+                            image.path,
+                            prefix: 'council',
+                          );
+                          if (saved != null) {
+                            setSheetState(() => pickedLogoPath = saved);
+                          }
                         }
                       },
                       child: Container(

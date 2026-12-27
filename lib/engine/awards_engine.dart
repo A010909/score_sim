@@ -117,50 +117,6 @@ class _AwardTeamAcc {
 class AwardsEngine {
   static String _oversFmt(int balls) => '${balls ~/ 6}.${balls % 6}';
 
-  /// Retroactively freezes awards for all already-completed tournaments and past years.
-  static Future<void> backfillAllAwardsOnDb(Database db) async {
-    // 1. Completed tournaments
-    final completedEditions = await db.query(
-      'tournament_editions',
-      columns: ['id'],
-      where: "status = 'completed'",
-    );
-    for (final row in completedEditions) {
-      final edId = (row['id'] as num).toInt();
-      await generateTournamentAwardsOnDb(db, edId);
-    }
-
-    // 2. Past years (< current_year) across all councils with finalized matches
-    final yearRows = await db.query(
-      'app_settings',
-      where: 'key = ?',
-      whereArgs: ['current_year'],
-      limit: 1,
-    );
-    final currentYear = yearRows.isNotEmpty
-        ? (int.tryParse(yearRows.first['value'] as String) ?? 2025)
-        : 2025;
-
-    final pastCouncilYears = await db.rawQuery(
-      '''
-      SELECT DISTINCT c.council_id, m.year
-      FROM matches m
-      INNER JOIN tournament_editions te ON m.edition_id = te.id
-      INNER JOIN competitions c ON te.competition_id = c.id
-      WHERE m.status IN ('completed', 'abandoned')
-        AND m.year < ?
-      ORDER BY m.year ASC
-    ''',
-      [currentYear],
-    );
-
-    for (final row in pastCouncilYears) {
-      final cid = (row['council_id'] as num).toInt();
-      final yr = (row['year'] as num).toInt();
-      await generateAnnualAwardsForCouncilYearOnDb(db, cid, yr);
-    }
-  }
-
   /// Generates & freezes up to 10 prestigious awards when a tournament finishes.
   static Future<List<AwardRecord>> generateTournamentAwardsOnDb(
     Database db,

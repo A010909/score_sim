@@ -48,6 +48,9 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
   bool _isLoading = true;
   bool _hasCommittedFinal = false;
 
+  Future<void> _persistChain = Future.value();
+  bool _isFinalizing = false;
+
   // Sub-tab states
   int _scorecardInningsIdx = 0;
   int _ballsInningsIdx = 0;
@@ -202,38 +205,63 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
     _loadCompareData(match);
   }
 
-  Future<void> _persistState() async {
+  Future<void> _persistState() {
     final ctrl = _controller;
-    if (ctrl == null) return;
+    if (ctrl == null) return Future.value();
 
     final jsonStr = ctrl.toJsonString();
-    if ((ctrl.phase == LiveMatchPhase.completed ||
+    final isEnding =
+        (ctrl.phase == LiveMatchPhase.completed ||
             ctrl.phase == LiveMatchPhase.abandoned) &&
-        !_hasCommittedFinal) {
+        !_hasCommittedFinal;
+
+    if (isEnding) {
       _hasCommittedFinal = true;
-      await DatabaseHelper.instance.finalizeMatch(
-        matchId: widget.matchId,
-        status: ctrl.phase == LiveMatchPhase.abandoned
-            ? MatchStatus.abandoned
-            : MatchStatus.completed,
-        resultType: ctrl.resultType ?? 'normal',
-        winnerTeamId: ctrl.winnerTeamId,
-        resultSummary: ctrl.resultSummary ?? '',
-        liveStateJson: jsonStr,
-        inningsRows: ctrl.buildDbInningsRows(),
-        playerStatRows: ctrl.buildDbPlayerStatRows(),
-        potmPlayerId: ctrl.computePotmPlayerId(),
-      );
-      final refreshed = await DatabaseHelper.instance.getMatchById(
-        widget.matchId,
-      );
-      if (mounted && refreshed != null) {
-        setState(() => _match = refreshed);
-        _loadCompareData(refreshed);
-      }
+      if (mounted) setState(() => _isFinalizing = true);
+      final status = ctrl.phase == LiveMatchPhase.abandoned
+          ? MatchStatus.abandoned
+          : MatchStatus.completed;
+      final resultType = ctrl.resultType ?? 'normal';
+      final winnerTeamId = ctrl.winnerTeamId;
+      final resultSummary = ctrl.resultSummary ?? '';
+      final inningsRows = ctrl.buildDbInningsRows();
+      final playerStatRows = ctrl.buildDbPlayerStatRows();
+      final potmPlayerId = ctrl.computePotmPlayerId();
+
+      _persistChain = _persistChain.then((_) async {
+        try {
+          await DatabaseHelper.instance.finalizeMatch(
+            matchId: widget.matchId,
+            status: status,
+            resultType: resultType,
+            winnerTeamId: winnerTeamId,
+            resultSummary: resultSummary,
+            liveStateJson: jsonStr,
+            inningsRows: inningsRows,
+            playerStatRows: playerStatRows,
+            potmPlayerId: potmPlayerId,
+          );
+          final refreshed = await DatabaseHelper.instance.getMatchById(
+            widget.matchId,
+          );
+          if (mounted && refreshed != null) {
+            setState(() => _match = refreshed);
+            _loadCompareData(refreshed);
+          }
+        } finally {
+          if (mounted) setState(() => _isFinalizing = false);
+        }
+      });
     } else {
-      await DatabaseHelper.instance.saveMatchLiveState(widget.matchId, jsonStr);
+      _persistChain = _persistChain.then((_) async {
+        await DatabaseHelper.instance.saveMatchLiveState(
+          widget.matchId,
+          jsonStr,
+        );
+      });
     }
+
+    return _persistChain;
   }
 
   void _onWheelSpinComplete(WheelSegment landed) {
@@ -2819,12 +2847,11 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                             color: AppColors.gold.withValues(alpha: 0.2),
                             height: 18,
                           ),
-                          // Reverse chronological deliveries inside the over
+                          // Reverse chronological deliveries inside the over (clean ball-by-ball)
                           ...balls.reversed.map(
                             (b) => Padding(
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   SizedBox(
                                     width: 30,
@@ -2838,28 +2865,26 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                                     ),
                                   ),
                                   _buildBallBubble(b),
-                                  const SizedBox(width: 4),
+                                  const SizedBox(width: 6),
                                   Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          '${b.bowlerName} to ${b.batterName}',
-                                          style: const TextStyle(
-                                            color: AppColors.textPrimary,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                        Text(
-                                          b.commentary,
-                                          style: const TextStyle(
-                                            color: AppColors.textMuted,
-                                            fontSize: 11.5,
-                                          ),
-                                        ),
-                                      ],
+                                    child: Text(
+                                      '${inn.bowlerNameById(b.bowlerId)} to ${inn.batterNameById(b.batterId)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '${b.scoreAfter}-${b.wicketsAfter}',
+                                    style: const TextStyle(
+                                      color: AppColors.textMuted,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
                                     ),
                                   ),
                                 ],
@@ -3288,49 +3313,52 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Match Centre',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          indicatorColor: AppColors.gold,
-          indicatorWeight: 2.5,
-          labelColor: AppColors.gold,
-          unselectedLabelColor: AppColors.textMuted,
-          dividerColor: AppColors.goldBorder,
-          labelStyle: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-            letterSpacing: 0.4,
+    return PopScope(
+      canPop: !_isFinalizing,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text(
+            'Match Centre',
+            style: TextStyle(fontWeight: FontWeight.bold),
           ),
-          tabs: const [
-            Tab(text: 'Scoring'),
-            Tab(text: 'Scorecard'),
-            Tab(text: 'Stats'),
-            Tab(text: 'Super Stars'),
-            Tab(text: 'Balls'),
-            Tab(text: 'Info'),
-          ],
-        ),
-      ),
-      body: _isLoading || _controller == null
-          ? const Center(child: CircularProgressIndicator())
-          : TabBarView(
-              controller: _tabController,
-              children: [
-                _buildScoringTab(),
-                _buildScorecardTab(),
-                _buildStatsTab(),
-                _buildSuperStarsTab(),
-                _buildBallsTab(),
-                _buildInfoTab(),
-              ],
+          bottom: TabBar(
+            controller: _tabController,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            indicatorColor: AppColors.gold,
+            indicatorWeight: 2.5,
+            labelColor: AppColors.gold,
+            unselectedLabelColor: AppColors.textMuted,
+            dividerColor: AppColors.goldBorder,
+            labelStyle: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 0.4,
             ),
+            tabs: const [
+              Tab(text: 'Scoring'),
+              Tab(text: 'Scorecard'),
+              Tab(text: 'Stats'),
+              Tab(text: 'Super Stars'),
+              Tab(text: 'Balls'),
+              Tab(text: 'Info'),
+            ],
+          ),
+        ),
+        body: _isLoading || _controller == null
+            ? const Center(child: CircularProgressIndicator())
+            : TabBarView(
+                controller: _tabController,
+                children: [
+                  _buildScoringTab(),
+                  _buildScorecardTab(),
+                  _buildStatsTab(),
+                  _buildSuperStarsTab(),
+                  _buildBallsTab(),
+                  _buildInfoTab(),
+                ],
+              ),
+      ),
     );
   }
 }

@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
-
+import '../engine/media_storage.dart';
 import 'tournament_detail_screen.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
@@ -159,7 +159,13 @@ class _TournamentsScreenState extends State<TournamentsScreen> {
                           source: ImageSource.gallery,
                         );
                         if (image != null) {
-                          setSheetState(() => pickedImagePath = image.path);
+                          final saved = await MediaStorage.persistPickedImage(
+                            image.path,
+                            prefix: 'tournament',
+                          );
+                          if (saved != null) {
+                            setSheetState(() => pickedImagePath = saved);
+                          }
                         }
                       },
                       child: Container(

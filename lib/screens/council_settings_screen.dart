@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
-
+import '../engine/media_storage.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
 import '../theme/app_colors.dart';
@@ -37,7 +37,13 @@ class _CouncilSettingsScreenState extends State<CouncilSettingsScreen> {
     final picker = ImagePicker();
     final image = await picker.pickImage(source: ImageSource.gallery);
     if (image != null) {
-      setState(() => _logoPath = image.path);
+      final saved = await MediaStorage.persistPickedImage(
+        image.path,
+        prefix: 'council',
+      );
+      if (saved != null && mounted) {
+        setState(() => _logoPath = saved);
+      }
     }
   }
 
