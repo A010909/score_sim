@@ -133,7 +133,7 @@ class _ArrivalStatsLoader {
 
     final db = await DatabaseHelper.instance.database;
 
-    // 1. Live Council ICC Rankings for this format
+    // 1. Live Council ICC Rankings (INNER JOIN players prevents orphaned rows shifting rank)
     Future<_RankBadgeInfo?> fetchRank(String category, String label) async {
       final selfRows = await db.query(
         'council_ratings',
@@ -150,8 +150,9 @@ class _ArrivalStatsLoader {
       final higherRows = await db.rawQuery(
         '''
         SELECT COUNT(*) + 1 AS rank_pos
-        FROM council_ratings
-        WHERE council_id = ? AND format = ? AND category = ? AND rating > ?
+        FROM council_ratings cr
+        INNER JOIN players p ON cr.entity_id = p.id
+        WHERE cr.council_id = ? AND cr.format = ? AND cr.category = ? AND cr.rating > ?
       ''',
         [councilId, format.name, category, rating],
       );
@@ -175,19 +176,33 @@ class _ArrivalStatsLoader {
     );
     final hofCount = (hofRows.first['cnt'] as num?)?.toInt() ?? 0;
 
-    // 2. Helper to aggregate a scoped stat bucket
+    // 2. Fast SQLite-aggregated bucket loader (instant even at 5,000+ career matches)
     Future<_ArrivalStatBucket> loadBucket({
       required String tabLabel,
       required String emptyLabel,
       required String extraWhere,
       required List<Object?> extraArgs,
     }) async {
-      final rows = await db.rawQuery(
-        '''
-        SELECT mps.match_id, mps.did_bat, mps.runs_scored, mps.balls_faced,
-               mps.fours, mps.sixes, mps.is_not_out,
-               mps.balls_bowled, mps.maidens, mps.runs_conceded, mps.wickets_taken,
-               m.potm_player_id
+      final baseArgs = <Object?>[playerId, ...extraArgs];
+
+      final aggRows = await db.rawQuery('''
+        SELECT COUNT(DISTINCT mps.match_id) AS matches,
+               COALESCE(SUM(CASE WHEN mps.did_bat = 1 THEN 1 ELSE 0 END), 0) AS bat_inn,
+               COALESCE(SUM(CASE WHEN mps.did_bat = 1 AND mps.is_not_out = 1 THEN 1 ELSE 0 END), 0) AS not_outs,
+               COALESCE(SUM(mps.runs_scored), 0) AS runs,
+               COALESCE(SUM(mps.balls_faced), 0) AS balls_f,
+               COALESCE(SUM(mps.fours), 0) AS fours,
+               COALESCE(SUM(mps.sixes), 0) AS sixes,
+               COALESCE(SUM(CASE WHEN mps.did_bat = 1 AND mps.runs_scored >= 50 AND mps.runs_scored < 100 THEN 1 ELSE 0 END), 0) AS fifties,
+               COALESCE(SUM(CASE WHEN mps.did_bat = 1 AND mps.runs_scored >= 100 THEN 1 ELSE 0 END), 0) AS hundreds,
+               COALESCE(SUM(CASE WHEN mps.balls_bowled > 0 THEN 1 ELSE 0 END), 0) AS bowl_inn,
+               COALESCE(SUM(mps.balls_bowled), 0) AS balls_b,
+               COALESCE(SUM(mps.maidens), 0) AS maidens,
+               COALESCE(SUM(mps.runs_conceded), 0) AS runs_c,
+               COALESCE(SUM(mps.wickets_taken), 0) AS wickets,
+               COALESCE(SUM(CASE WHEN mps.wickets_taken >= 3 THEN 1 ELSE 0 END), 0) AS three_w,
+               COALESCE(SUM(CASE WHEN mps.wickets_taken >= 5 THEN 1 ELSE 0 END), 0) AS five_w,
+               COUNT(DISTINCT CASE WHEN m.potm_player_id = mps.player_id THEN mps.match_id END) AS potms
         FROM match_player_stats mps
         INNER JOIN matches m ON mps.match_id = m.id
         INNER JOIN tournament_editions te ON m.edition_id = te.id
@@ -195,136 +210,134 @@ class _ArrivalStatsLoader {
         WHERE mps.player_id = ?
           AND m.status IN ('completed', 'abandoned')
           $extraWhere
-        ORDER BY COALESCE(m.completed_at, m.created_at) DESC, m.id DESC
-      ''',
-        [playerId, ...extraArgs],
-      );
+      ''', baseArgs);
 
-      final Set<int> matchIds = {};
-      int batInn = 0;
-      int notOuts = 0;
-      int runs = 0;
-      int ballsF = 0;
-      int fours = 0;
-      int sixes = 0;
-      int fifties = 0;
-      int hundreds = 0;
+      final a = aggRows.first;
+      final matches = (a['matches'] as num?)?.toInt() ?? 0;
+      if (matches == 0) {
+        return _ArrivalStatBucket(tabLabel: tabLabel, emptyLabel: emptyLabel);
+      }
+
+      final batInn = (a['bat_inn'] as num?)?.toInt() ?? 0;
+      final bowlInn = (a['bowl_inn'] as num?)?.toInt() ?? 0;
+
       int highScore = -1;
       bool hsNotOut = false;
-      int hsBalls = 0;
       final List<String> recentBat = [];
 
-      int bowlInn = 0;
-      int ballsB = 0;
-      int maidens = 0;
-      int runsC = 0;
-      int wickets = 0;
-      int threeW = 0;
-      int fiveW = 0;
+      if (!isBowlingMode && batInn > 0) {
+        final hsRows = await db.rawQuery('''
+          SELECT mps.runs_scored, mps.is_not_out
+          FROM match_player_stats mps
+          INNER JOIN matches m ON mps.match_id = m.id
+          INNER JOIN tournament_editions te ON m.edition_id = te.id
+          INNER JOIN competitions comp ON te.competition_id = comp.id
+          WHERE mps.player_id = ?
+            AND m.status IN ('completed', 'abandoned')
+            AND mps.did_bat = 1
+            $extraWhere
+          ORDER BY mps.runs_scored DESC, mps.is_not_out DESC, mps.balls_faced ASC
+          LIMIT 1
+        ''', baseArgs);
+        if (hsRows.isNotEmpty) {
+          highScore = (hsRows.first['runs_scored'] as num?)?.toInt() ?? -1;
+          hsNotOut = ((hsRows.first['is_not_out'] as num?)?.toInt() ?? 0) == 1;
+        }
+
+        final recBatRows = await db.rawQuery('''
+          SELECT mps.runs_scored, mps.is_not_out
+          FROM match_player_stats mps
+          INNER JOIN matches m ON mps.match_id = m.id
+          INNER JOIN tournament_editions te ON m.edition_id = te.id
+          INNER JOIN competitions comp ON te.competition_id = comp.id
+          WHERE mps.player_id = ?
+            AND m.status IN ('completed', 'abandoned')
+            AND mps.did_bat = 1
+            $extraWhere
+          ORDER BY COALESCE(m.completed_at, m.created_at) DESC, m.id DESC
+          LIMIT 5
+        ''', baseArgs);
+        for (final r in recBatRows) {
+          final rs = (r['runs_scored'] as num?)?.toInt() ?? 0;
+          final no = ((r['is_not_out'] as num?)?.toInt() ?? 0) == 1;
+          recentBat.add('$rs${no ? '*' : ''}');
+        }
+      }
+
       int bestWkts = -1;
-      int bestRuns = 9999;
+      int bestRuns = 0;
       final List<String> recentBowl = [];
 
-      int potms = 0;
-
-      for (final r in rows) {
-        final mid = (r['match_id'] as num).toInt();
-        final isNewMatch = matchIds.add(mid);
-        final potmId = (r['potm_player_id'] as num?)?.toInt();
-        if (isNewMatch && potmId != null && potmId == playerId) {
-          potms++;
+      if (isBowlingMode && bowlInn > 0) {
+        final bbiRows = await db.rawQuery('''
+          SELECT mps.wickets_taken, mps.runs_conceded
+          FROM match_player_stats mps
+          INNER JOIN matches m ON mps.match_id = m.id
+          INNER JOIN tournament_editions te ON m.edition_id = te.id
+          INNER JOIN competitions comp ON te.competition_id = comp.id
+          WHERE mps.player_id = ?
+            AND m.status IN ('completed', 'abandoned')
+            AND mps.balls_bowled > 0
+            $extraWhere
+          ORDER BY mps.wickets_taken DESC, mps.runs_conceded ASC
+          LIMIT 1
+        ''', baseArgs);
+        if (bbiRows.isNotEmpty) {
+          bestWkts = (bbiRows.first['wickets_taken'] as num?)?.toInt() ?? -1;
+          bestRuns = (bbiRows.first['runs_conceded'] as num?)?.toInt() ?? 0;
         }
 
-        final didBat = ((r['did_bat'] as num?)?.toInt() ?? 0) == 1;
-        final rRuns = (r['runs_scored'] as num?)?.toInt() ?? 0;
-        final rBallsF = (r['balls_faced'] as num?)?.toInt() ?? 0;
-        final rFours = (r['fours'] as num?)?.toInt() ?? 0;
-        final rSixes = (r['sixes'] as num?)?.toInt() ?? 0;
-        final isNotOut = ((r['is_not_out'] as num?)?.toInt() ?? 0) == 1;
-
-        if (didBat) {
-          batInn++;
-          if (isNotOut) notOuts++;
-          runs += rRuns;
-          ballsF += rBallsF;
-          fours += rFours;
-          sixes += rSixes;
-          if (rRuns >= 50 && rRuns < 100) fifties++;
-          if (rRuns >= 100) hundreds++;
-
-          final betterHs =
-              rRuns > highScore ||
-              (rRuns == highScore && isNotOut && !hsNotOut) ||
-              (rRuns == highScore && isNotOut == hsNotOut && rBallsF < hsBalls);
-          if (betterHs) {
-            highScore = rRuns;
-            hsNotOut = isNotOut;
-            hsBalls = rBallsF;
-          }
-
-          if (recentBat.length < 5) {
-            recentBat.add('$rRuns${isNotOut ? '*' : ''}');
-          }
-        }
-
-        final rBallsB = (r['balls_bowled'] as num?)?.toInt() ?? 0;
-        final rMdns = (r['maidens'] as num?)?.toInt() ?? 0;
-        final rRunsC = (r['runs_conceded'] as num?)?.toInt() ?? 0;
-        final rWkts = (r['wickets_taken'] as num?)?.toInt() ?? 0;
-
-        if (rBallsB > 0) {
-          bowlInn++;
-          ballsB += rBallsB;
-          maidens += rMdns;
-          runsC += rRunsC;
-          wickets += rWkts;
-          if (rWkts >= 3) threeW++;
-          if (rWkts >= 5) fiveW++;
-
-          if (rWkts > bestWkts || (rWkts == bestWkts && rRunsC < bestRuns)) {
-            bestWkts = rWkts;
-            bestRuns = rRunsC;
-          }
-
-          if (recentBowl.length < 5) {
-            recentBowl.add('$rWkts/$rRunsC');
-          }
+        final recBowlRows = await db.rawQuery('''
+          SELECT mps.wickets_taken, mps.runs_conceded
+          FROM match_player_stats mps
+          INNER JOIN matches m ON mps.match_id = m.id
+          INNER JOIN tournament_editions te ON m.edition_id = te.id
+          INNER JOIN competitions comp ON te.competition_id = comp.id
+          WHERE mps.player_id = ?
+            AND m.status IN ('completed', 'abandoned')
+            AND mps.balls_bowled > 0
+            $extraWhere
+          ORDER BY COALESCE(m.completed_at, m.created_at) DESC, m.id DESC
+          LIMIT 5
+        ''', baseArgs);
+        for (final r in recBowlRows) {
+          final w = (r['wickets_taken'] as num?)?.toInt() ?? 0;
+          final rc = (r['runs_conceded'] as num?)?.toInt() ?? 0;
+          recentBowl.add('$w/$rc');
         }
       }
 
       return _ArrivalStatBucket(
         tabLabel: tabLabel,
         emptyLabel: emptyLabel,
-        matches: matchIds.length,
+        matches: matches,
         batInnings: batInn,
-        notOuts: notOuts,
-        runs: runs,
-        ballsFaced: ballsF,
-        fours: fours,
-        sixes: sixes,
-        fifties: fifties,
-        hundreds: hundreds,
+        notOuts: (a['not_outs'] as num?)?.toInt() ?? 0,
+        runs: (a['runs'] as num?)?.toInt() ?? 0,
+        ballsFaced: (a['balls_f'] as num?)?.toInt() ?? 0,
+        fours: (a['fours'] as num?)?.toInt() ?? 0,
+        sixes: (a['sixes'] as num?)?.toInt() ?? 0,
+        fifties: (a['fifties'] as num?)?.toInt() ?? 0,
+        hundreds: (a['hundreds'] as num?)?.toInt() ?? 0,
         highScore: highScore,
         highScoreNotOut: hsNotOut,
         recentBat: recentBat,
         bowlInnings: bowlInn,
-        ballsBowled: ballsB,
-        maidens: maidens,
-        runsConceded: runsC,
-        wickets: wickets,
-        threeW: threeW,
-        fiveW: fiveW,
+        ballsBowled: (a['balls_b'] as num?)?.toInt() ?? 0,
+        maidens: (a['maidens'] as num?)?.toInt() ?? 0,
+        runsConceded: (a['runs_c'] as num?)?.toInt() ?? 0,
+        wickets: (a['wickets'] as num?)?.toInt() ?? 0,
+        threeW: (a['three_w'] as num?)?.toInt() ?? 0,
+        fiveW: (a['five_w'] as num?)?.toInt() ?? 0,
         bestBowlWkts: bestWkts,
-        bestBowlRuns: bestWkts < 0 ? 0 : bestRuns,
+        bestBowlRuns: bestRuns,
         recentBowl: recentBowl,
-        potmCount: potms,
+        potmCount: (a['potms'] as num?)?.toInt() ?? 0,
       );
     }
 
-    // Build Broadcast Context Tabs
     final buckets = <_ArrivalStatBucket>[];
 
-    // 1. Format Career (Council-scoped to match ICC Rankings)
     buckets.add(
       await loadBucket(
         tabLabel: '${format.label} Career',
@@ -335,7 +348,6 @@ class _ArrivalStatsLoader {
       ),
     );
 
-    // 2. Current Tournament Edition
     buckets.add(
       await loadBucket(
         tabLabel: 'This Tour',
@@ -345,7 +357,6 @@ class _ArrivalStatsLoader {
       ),
     );
 
-    // 3. Stage-Specific Relevant Stats (Final or Knockouts)
     if (matchStage == MatchStage.finalMatch) {
       buckets.add(
         await loadBucket(
@@ -367,7 +378,6 @@ class _ArrivalStatsLoader {
       );
     }
 
-    // 4. Head-to-Head vs Opposing Team
     buckets.add(
       await loadBucket(
         tabLabel: 'vs $opponentShort',

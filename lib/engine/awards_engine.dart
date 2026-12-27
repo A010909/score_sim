@@ -1152,6 +1152,29 @@ class AwardsEngine {
       [councilId, year, format.name],
     );
 
+    final allInnRows = await db.rawQuery(
+      '''
+      SELECT mi.match_id, mi.batting_team_id, mi.bowling_team_id,
+             mi.runs, mi.balls_bowled, mi.is_all_out
+      FROM match_innings mi
+      INNER JOIN matches m ON mi.match_id = m.id
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      WHERE c.council_id = ?
+        AND m.year = ?
+        AND m.format = ?
+        AND m.status IN ('completed', 'abandoned')
+        AND mi.is_super_over = 0
+    ''',
+      [councilId, year, format.name],
+    );
+
+    final Map<int, DbRowList> inningsByMatch = {};
+    for (final ir in allInnRows) {
+      final id = (ir['match_id'] as num).toInt();
+      inningsByMatch.putIfAbsent(id, () => <DbRow>[]).add(ir);
+    }
+
     final Map<int, _AwardTeamAcc> byTeam = {};
     _AwardTeamAcc getTeam(int id, String name, String short, String? logo) =>
         byTeam.putIfAbsent(
@@ -1200,11 +1223,7 @@ class AwardsEngine {
           a.lost++;
         }
 
-        final innRows = await db.query(
-          'match_innings',
-          where: 'match_id = ? AND is_super_over = 0',
-          whereArgs: [mid],
-        );
+        final innRows = inningsByMatch[mid] ?? const [];
         for (final ir in innRows) {
           final batId = (ir['batting_team_id'] as num).toInt();
           final bowlId = (ir['bowling_team_id'] as num).toInt();

@@ -44,6 +44,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
   StatsStageFilter _statsStageFilter = StatsStageFilter.all;
   List<StatLeaderboard> _statsBoards = [];
   bool _statsLoading = false;
+  bool _statsLoaded = false;
   bool _isLoading = true;
 
   // Teams Tab state
@@ -60,7 +61,11 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     _tournament = widget.tournament;
     _tabController = TabController(length: 5, vsync: this);
     _tabController.addListener(() {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      if (_tabController.index == 4 && !_statsLoaded && !_statsLoading) {
+        _reloadTournamentStats();
+      }
+      setState(() {});
     });
     _loadAll();
   }
@@ -94,7 +99,6 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       final refreshed = await DatabaseHelper.instance.getTournamentEditionById(
         _tournament.id!,
       );
-      final statsBoards = await _fetchTournamentStats();
 
       if (!mounted) return;
       setState(() {
@@ -104,8 +108,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         _groups = groups;
         _matches = matches;
         _highlights = highlights;
+        _statsLoaded = false;
         if (_editionTeams.isEmpty || _isLocked) _isTeamRemoveMode = false;
       });
+      if (_tabController.index == 4) {
+        _reloadTournamentStats();
+      }
     } catch (e, st) {
       debugPrint('TournamentDetailScreen._loadAll error: $e\n$st');
       if (mounted) {
@@ -2501,7 +2509,12 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     setState(() => _statsLoading = true);
     try {
       final boards = await _fetchTournamentStats();
-      if (mounted) setState(() => _statsBoards = boards);
+      if (mounted) {
+        setState(() {
+          _statsBoards = boards;
+          _statsLoaded = true;
+        });
+      }
     } finally {
       if (mounted) setState(() => _statsLoading = false);
     }

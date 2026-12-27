@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../engine/media_storage.dart';
 import 'player_profile_screen.dart';
 import '../database/database_helper.dart';
@@ -68,6 +69,17 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
   CricketFormat? _compareFormat; // null = All Formats
   TeamComparisonData? _compareData;
   bool _loadingCompare = false;
+  static const int _matchPageSize = 50;
+  bool _matchesLoaded = false;
+  bool _loadingMatches = false;
+  bool _loadingMoreMatches = false;
+  bool _hasMoreMatches = false;
+
+  bool _tournamentsLoaded = false;
+  bool _loadingTournaments = false;
+
+  bool _statsLoaded = false;
+  bool _compareLoaded = false;
 
   // Toggle states for Overview cards
   bool _winLossRecent20 = true;
@@ -100,34 +112,153 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
         recentMatchesLimit: 5,
       );
       final tpAll = await StatsRepository.loadTeamTopPerformers(teamId);
-      final history = await StatsRepository.loadTeamMatchHistory(teamId);
-      final tournaments = await StatsRepository.loadTeamTournaments(teamId);
-      final years = await StatsRepository.loadTeamAvailableYears(teamId);
+
+      if (!mounted) return;
+      setState(() {
+        _squad = squad;
+        _playerQuickStats = quickStats;
+        _scheduledMatches = scheduled;
+        _winLossRecent = wlRecent;
+        _winLossAll = wlAll;
+        _topPerfRecent = tpRecent;
+        _topPerfAll = tpAll;
+        // Mark secondary tabs stale so they refresh lazily when visited
+        _matchesLoaded = false;
+        _tournamentsLoaded = false;
+        _statsLoaded = false;
+        _compareLoaded = false;
+      });
+
+      // Immediately reload ONLY the currently visible secondary tab
+      _ensureTabLoaded(_selectedTabIndex);
+    } catch (_) {}
+  }
+
+  void _ensureTabLoaded(int index) {
+    switch (index) {
+      case 2:
+        if (!_matchesLoaded && !_loadingMatches) {
+          _loadTeamMatches(reset: true);
+        }
+        break;
+      case 3:
+        if (!_tournamentsLoaded && !_loadingTournaments) {
+          _loadTeamTournaments();
+        }
+        break;
+      case 4:
+        if (!_statsLoaded && !_loadingTeamStats) {
+          _reloadTeamStats(refreshYears: true);
+        }
+        break;
+      case 5:
+        if (!_compareLoaded && !_loadingCompare) {
+          _loadCompareTab();
+        }
+        break;
+    }
+  }
+
+  Future<void> _loadTeamMatches({required bool reset}) async {
+    if (_team.id == null) return;
+    if (reset) {
+      setState(() => _loadingMatches = true);
+    } else {
+      if (_loadingMoreMatches || !_hasMoreMatches) return;
+      setState(() => _loadingMoreMatches = true);
+    }
+
+    try {
+      final offset = reset ? 0 : _matchHistory.length;
+      final batch = await StatsRepository.loadTeamMatchHistory(
+        _team.id!,
+        limit: _matchPageSize,
+        offset: offset,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (reset) {
+          _matchHistory = batch;
+        } else {
+          _matchHistory = [..._matchHistory, ...batch];
+        }
+        _hasMoreMatches = batch.length == _matchPageSize;
+        _matchesLoaded = true;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loadingMatches = false;
+          _loadingMoreMatches = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadTeamTournaments() async {
+    if (_team.id == null) return;
+    setState(() => _loadingTournaments = true);
+    try {
+      final tournaments = await StatsRepository.loadTeamTournaments(_team.id!);
+      if (!mounted) return;
+      setState(() {
+        _tournamentRecords = tournaments;
+        _tournamentsLoaded = true;
+      });
+    } finally {
+      if (mounted) setState(() => _loadingTournaments = false);
+    }
+  }
+
+  Future<void> _reloadTeamStats({bool refreshYears = false}) async {
+    if (_team.id == null) return;
+    setState(() => _loadingTeamStats = true);
+    try {
+      if (refreshYears) {
+        final years = await StatsRepository.loadTeamAvailableYears(_team.id!);
+        _availableYears = years;
+        if (_statsYear != null && !years.contains(_statsYear)) {
+          _statsYear = null;
+        }
+      }
+      final boards = await StatsRepository.loadPlayerLeaderboards(
+        StatsFilter(
+          scope: StatsScope.team,
+          councilId: _team.councilId,
+          teamId: _team.id,
+          format: _statsFormat,
+          year: _statsYear,
+        ),
+      );
+      if (mounted) {
+        setState(() {
+          _teamStatsBoards = boards;
+          _statsLoaded = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _loadingTeamStats = false);
+    }
+  }
+
+  Future<void> _loadCompareTab() async {
+    if (_team.id == null) return;
+    setState(() => _loadingCompare = true);
+    try {
       final councilTeams = await DatabaseHelper.instance.getTeamsByCouncil(
         _team.councilId,
       );
-      final opponents = councilTeams.where((t) => t.id != teamId).toList();
-
+      final opponents = councilTeams.where((t) => t.id != _team.id).toList();
       Team? resolvedOpp = _selectedOpponent;
       if (resolvedOpp == null ||
           !opponents.any((o) => o.id == resolvedOpp?.id)) {
         resolvedOpp = opponents.isNotEmpty ? opponents.first : null;
       }
 
-      final boards = await StatsRepository.loadPlayerLeaderboards(
-        StatsFilter(
-          scope: StatsScope.team,
-          councilId: _team.councilId,
-          teamId: teamId,
-          format: _statsFormat,
-          year: _statsYear,
-        ),
-      );
-
       TeamComparisonData? cmp;
       if (resolvedOpp != null && resolvedOpp.id != null) {
         cmp = await StatsRepository.loadTeamComparison(
-          teamAId: teamId,
+          teamAId: _team.id!,
           teamAName: _team.name,
           teamAShort: _team.shortName,
           teamBId: resolvedOpp.id!,
@@ -140,45 +271,13 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
 
       if (!mounted) return;
       setState(() {
-        _squad = squad;
-        _playerQuickStats = quickStats;
-        _scheduledMatches = scheduled;
-        _winLossRecent = wlRecent;
-        _winLossAll = wlAll;
-        _topPerfRecent = tpRecent;
-        _topPerfAll = tpAll;
-        _matchHistory = history;
-        _tournamentRecords = tournaments;
-        _availableYears = years;
-        if (_statsYear != null && !years.contains(_statsYear)) {
-          _statsYear = null;
-        }
-        _teamStatsBoards = boards;
         _councilOpponents = opponents;
         _selectedOpponent = resolvedOpp;
         _compareData = cmp;
+        _compareLoaded = true;
       });
-    } catch (e, st) {
-      debugPrint('TeamDetailScreen._loadAllTeamData error: $e\n$st');
-    }
-  }
-
-  Future<void> _reloadTeamStats() async {
-    if (_team.id == null) return;
-    setState(() => _loadingTeamStats = true);
-    try {
-      final boards = await StatsRepository.loadPlayerLeaderboards(
-        StatsFilter(
-          scope: StatsScope.team,
-          councilId: _team.councilId,
-          teamId: _team.id,
-          format: _statsFormat,
-          year: _statsYear,
-        ),
-      );
-      if (mounted) setState(() => _teamStatsBoards = boards);
     } finally {
-      if (mounted) setState(() => _loadingTeamStats = false);
+      if (mounted) setState(() => _loadingCompare = false);
     }
   }
 
@@ -1544,6 +1643,9 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
   }
 
   Widget _buildMatchesTab() {
+    if (_loadingMatches && !_matchesLoaded) {
+      return const Center(child: CircularProgressIndicator());
+    }
     if (_matchHistory.isEmpty) {
       return const Center(
         child: Padding(
@@ -1559,9 +1661,39 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
 
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
-      itemCount: _matchHistory.length,
+      itemCount: _matchHistory.length + (_hasMoreMatches ? 1 : 0),
       separatorBuilder: (_, index) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
+        if (index == _matchHistory.length) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Center(
+              child: OutlinedButton(
+                onPressed: _loadingMoreMatches
+                    ? null
+                    : () => _loadTeamMatches(reset: false),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.gold,
+                  side: const BorderSide(color: AppColors.gold),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 22,
+                    vertical: 12,
+                  ),
+                ),
+                child: _loadingMoreMatches
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text(
+                        'Load More Matches',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+              ),
+            ),
+          );
+        }
         final item = _matchHistory[index];
         final m = item.match;
         final isWin =
@@ -1715,6 +1847,9 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
   // TAB 4: TOURNAMENTS (Editions Entered + Champion Badge & Record)
   // ===========================================================================
   Widget _buildTournamentsTab() {
+    if (_loadingTournaments && !_tournamentsLoaded) {
+      return const Center(child: CircularProgressIndicator());
+    }
     if (_tournamentRecords.isEmpty) {
       return const Center(
         child: Padding(
@@ -1978,6 +2113,9 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
   // TAB 6: COMPARE (Opponent Selector + Overall / H2H + Format Filter)
   // ===========================================================================
   Widget _buildCompareTab() {
+    if (_loadingCompare && !_compareLoaded) {
+      return const Center(child: CircularProgressIndicator());
+    }
     if (_councilOpponents.isEmpty) {
       return const Center(
         child: Padding(
@@ -2168,7 +2306,10 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
         itemBuilder: (context, index) {
           final isSelected = _selectedTabIndex == index;
           return GestureDetector(
-            onTap: () => setState(() => _selectedTabIndex = index),
+            onTap: () {
+              setState(() => _selectedTabIndex = index);
+              _ensureTabLoaded(index);
+            },
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(

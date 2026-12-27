@@ -626,64 +626,43 @@ class _OppAcc {
 
 class _PlayerAgg {
   final int playerId;
-  String name;
-  String? photoPath;
-  int jerseyNumber;
-  String latestTeamShort;
-  final Set<int> matchIds = {};
+  final String name;
+  final String? photoPath;
+  final int jerseyNumber;
+  final String latestTeamShort;
+  final int matches;
 
-  int batInnings = 0;
-  int notOuts = 0;
-  int runs = 0;
-  int ballsFaced = 0;
-  int fours = 0;
-  int sixes = 0;
-  int dotsFaced = 0;
-  int thirties = 0;
-  int fifties = 0;
-  int hundreds = 0;
-  int ducks = 0;
+  final int batInnings;
+  final int notOuts;
+  final int runs;
+  final int ballsFaced;
+  final int fours;
+  final int sixes;
+  final int dotsFaced;
+  final int thirties;
+  final int fifties;
+  final int hundreds;
+  final int ducks;
 
-  int highScore = -1;
-  bool highScoreNotOut = false;
-  int highScoreBalls = 0;
-  String highScoreOpp = '';
+  final int bowlInnings;
+  final int ballsBowled;
+  final int maidens;
+  final int runsConceded;
+  final int wickets;
+  final int dotsBowled;
+  final int threeW;
+  final int fourW;
+  final int fiveW;
 
-  double bestInnSr = -1.0;
-  String bestInnSrScore = '';
-  String bestInnSrOpp = '';
-  int bestInnSrRuns = 0;
+  final int catches;
+  final int stumpings;
+  final int runOuts;
 
-  int bowlInnings = 0;
-  int ballsBowled = 0;
-  int maidens = 0;
-  int runsConceded = 0;
-  int wickets = 0;
-  int dotsBowled = 0;
-  int threeW = 0;
-  int fourW = 0;
-  int fiveW = 0;
-
-  int bestBowlWkts = -1;
-  int bestBowlRuns = 9999;
-  int bestBowlBalls = 0;
-  String bestBowlOpp = '';
-
-  int catches = 0;
-  int stumpings = 0;
-  int runOuts = 0;
-  int bestFieldMatch = 0;
-  String bestFieldType = '';
-  String bestFieldOpp = '';
-
-  int potmCount = 0;
-  double totalMatchRating = 0.0;
-  double totalPottRating = 0.0;
+  final int potmCount;
+  final double totalMatchRating;
+  final double totalPottRating;
   double yearBatRating = 0.0;
   double yearBowlRating = 0.0;
-  double bestMatchRating = -999.0;
-  String bestMatchPerf = '';
-  String bestMatchOpp = '';
 
   _PlayerAgg({
     required this.playerId,
@@ -691,9 +670,35 @@ class _PlayerAgg {
     this.photoPath,
     this.jerseyNumber = 0,
     this.latestTeamShort = '',
+    required this.matches,
+    required this.batInnings,
+    required this.notOuts,
+    required this.runs,
+    required this.ballsFaced,
+    required this.fours,
+    required this.sixes,
+    required this.dotsFaced,
+    required this.thirties,
+    required this.fifties,
+    required this.hundreds,
+    required this.ducks,
+    required this.bowlInnings,
+    required this.ballsBowled,
+    required this.maidens,
+    required this.runsConceded,
+    required this.wickets,
+    required this.dotsBowled,
+    required this.threeW,
+    required this.fourW,
+    required this.fiveW,
+    required this.catches,
+    required this.stumpings,
+    required this.runOuts,
+    required this.potmCount,
+    required this.totalMatchRating,
+    required this.totalPottRating,
   });
 
-  int get matches => matchIds.length;
   int get dismissals => batInnings - notOuts;
   double get batAvg =>
       dismissals > 0 ? runs / dismissals : (runs > 0 ? runs.toDouble() : 0.0);
@@ -853,18 +858,135 @@ class StatsRepository {
       args.add(filter.year);
     }
 
-    final stageSql = _buildStageWhereClause(filter.stageFilter);
+    final whereSql =
+        '${whereParts.join(' AND ')}${_buildStageWhereClause(filter.stageFilter)}';
 
-    final rows = await db.rawQuery('''
-      SELECT mps.*,
+    // 1. Aggregate career/scoped totals in SQLite (returns 1 row per player, not 440k rows)
+    final aggRows = await db.rawQuery('''
+      SELECT mps.player_id,
              p.name AS player_name,
              p.photo_path AS player_photo,
              p.jersey_number AS player_jersey,
-             t.short_name AS team_short,
-             ot.short_name AS opp_short,
-             m.match_stage,
-             m.potm_player_id,
-             m.format AS match_format
+             (
+               SELECT t2.short_name
+               FROM match_player_stats m2
+               INNER JOIN teams t2 ON m2.team_id = t2.id
+               WHERE m2.player_id = mps.player_id
+               ORDER BY m2.id DESC
+               LIMIT 1
+             ) AS team_short,
+             COUNT(DISTINCT mps.match_id) AS matches,
+             COALESCE(SUM(CASE WHEN mps.did_bat = 1 THEN 1 ELSE 0 END), 0) AS bat_innings,
+             COALESCE(SUM(CASE WHEN mps.did_bat = 1 AND mps.is_not_out = 1 THEN 1 ELSE 0 END), 0) AS not_outs,
+             COALESCE(SUM(mps.runs_scored), 0) AS runs,
+             COALESCE(SUM(mps.balls_faced), 0) AS balls_faced,
+             COALESCE(SUM(mps.fours), 0) AS fours,
+             COALESCE(SUM(mps.sixes), 0) AS sixes,
+             COALESCE(SUM(mps.dot_balls_faced), 0) AS dots_faced,
+             COALESCE(SUM(CASE WHEN mps.did_bat = 1 AND mps.runs_scored >= 30 THEN 1 ELSE 0 END), 0) AS thirties,
+             COALESCE(SUM(CASE WHEN mps.did_bat = 1 AND mps.runs_scored >= 50 AND mps.runs_scored < 100 THEN 1 ELSE 0 END), 0) AS fifties,
+             COALESCE(SUM(CASE WHEN mps.did_bat = 1 AND mps.runs_scored >= 100 THEN 1 ELSE 0 END), 0) AS hundreds,
+             COALESCE(SUM(CASE WHEN mps.did_bat = 1 AND mps.runs_scored = 0 AND mps.is_not_out = 0 THEN 1 ELSE 0 END), 0) AS ducks,
+             COALESCE(SUM(CASE WHEN mps.balls_bowled > 0 THEN 1 ELSE 0 END), 0) AS bowl_innings,
+             COALESCE(SUM(mps.balls_bowled), 0) AS balls_bowled,
+             COALESCE(SUM(mps.maidens), 0) AS maidens,
+             COALESCE(SUM(mps.runs_conceded), 0) AS runs_conceded,
+             COALESCE(SUM(mps.wickets_taken), 0) AS wickets,
+             COALESCE(SUM(mps.dot_balls_bowled), 0) AS dots_bowled,
+             COALESCE(SUM(CASE WHEN mps.wickets_taken >= 3 THEN 1 ELSE 0 END), 0) AS three_w,
+             COALESCE(SUM(CASE WHEN mps.wickets_taken >= 4 THEN 1 ELSE 0 END), 0) AS four_w,
+             COALESCE(SUM(CASE WHEN mps.wickets_taken >= 5 THEN 1 ELSE 0 END), 0) AS five_w,
+             COALESCE(SUM(mps.catches), 0) AS catches,
+             COALESCE(SUM(mps.stumpings), 0) AS stumpings,
+             COALESCE(SUM(mps.run_outs), 0) AS run_outs,
+             COUNT(DISTINCT CASE WHEN m.potm_player_id = mps.player_id THEN mps.match_id END) AS potm_count,
+             COALESCE(SUM(mps.match_rating), 0.0) AS total_match_rating,
+             COALESCE(SUM(
+               (mps.match_rating * CASE m.match_stage
+                 WHEN 'finalMatch' THEN 1.25
+                 WHEN 'knockout' THEN 1.15
+                 WHEN 'qualifier' THEN 1.15
+                 WHEN 'eliminator' THEN 1.15
+                 WHEN 'quarterFinal' THEN 1.15
+                 WHEN 'semiFinal' THEN 1.15
+                 ELSE 1.0 END)
+               + CASE WHEN mps.match_rating >= 35.0 THEN 2.5 ELSE 0.0 END
+               + CASE WHEN m.potm_player_id = mps.player_id THEN 10.0 ELSE 0.0 END
+             ), 0.0) AS total_pott_rating
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      INNER JOIN players p ON mps.player_id = p.id
+      WHERE $whereSql
+      GROUP BY mps.player_id
+    ''', args);
+
+    final players = aggRows.map((r) {
+      return _PlayerAgg(
+        playerId: (r['player_id'] as num).toInt(),
+        name: (r['player_name'] as String?) ?? 'Player',
+        photoPath: r['player_photo'] as String?,
+        jerseyNumber: (r['player_jersey'] as num?)?.toInt() ?? 0,
+        latestTeamShort: (r['team_short'] as String?) ?? '',
+        matches: (r['matches'] as num?)?.toInt() ?? 0,
+        batInnings: (r['bat_innings'] as num?)?.toInt() ?? 0,
+        notOuts: (r['not_outs'] as num?)?.toInt() ?? 0,
+        runs: (r['runs'] as num?)?.toInt() ?? 0,
+        ballsFaced: (r['balls_faced'] as num?)?.toInt() ?? 0,
+        fours: (r['fours'] as num?)?.toInt() ?? 0,
+        sixes: (r['sixes'] as num?)?.toInt() ?? 0,
+        dotsFaced: (r['dots_faced'] as num?)?.toInt() ?? 0,
+        thirties: (r['thirties'] as num?)?.toInt() ?? 0,
+        fifties: (r['fifties'] as num?)?.toInt() ?? 0,
+        hundreds: (r['hundreds'] as num?)?.toInt() ?? 0,
+        ducks: (r['ducks'] as num?)?.toInt() ?? 0,
+        bowlInnings: (r['bowl_innings'] as num?)?.toInt() ?? 0,
+        ballsBowled: (r['balls_bowled'] as num?)?.toInt() ?? 0,
+        maidens: (r['maidens'] as num?)?.toInt() ?? 0,
+        runsConceded: (r['runs_conceded'] as num?)?.toInt() ?? 0,
+        wickets: (r['wickets'] as num?)?.toInt() ?? 0,
+        dotsBowled: (r['dots_bowled'] as num?)?.toInt() ?? 0,
+        threeW: (r['three_w'] as num?)?.toInt() ?? 0,
+        fourW: (r['four_w'] as num?)?.toInt() ?? 0,
+        fiveW: (r['five_w'] as num?)?.toInt() ?? 0,
+        catches: (r['catches'] as num?)?.toInt() ?? 0,
+        stumpings: (r['stumpings'] as num?)?.toInt() ?? 0,
+        runOuts: (r['run_outs'] as num?)?.toInt() ?? 0,
+        potmCount: (r['potm_count'] as num?)?.toInt() ?? 0,
+        totalMatchRating: (r['total_match_rating'] as num?)?.toDouble() ?? 0.0,
+        totalPottRating: (r['total_pott_rating'] as num?)?.toDouble() ?? 0.0,
+      );
+    }).toList();
+
+    // 2. Five single-innings/single-match Top-100 queries directly in SQLite
+    final innSrMinBalls = switch (filter.format) {
+      CricketFormat.odi => 25,
+      CricketFormat.test => 40,
+      _ => 10,
+    };
+
+    StatEntry rowEntry(DbRow r, String c1, String c2, String c3) => StatEntry(
+      entityId: (r['player_id'] as num).toInt(),
+      isTeam: false,
+      name: (r['player_name'] as String?) ?? 'Player',
+      subtitle: (r['team_short'] as String?) ?? '',
+      imagePath: r['player_photo'] as String?,
+      jerseyNumber: (r['player_jersey'] as num?)?.toInt() ?? 0,
+      col1: c1,
+      col2: c2,
+      col3: c3,
+    );
+
+    final hsRows = await db.rawQuery('''
+      SELECT mps.player_id, p.name AS player_name, p.photo_path AS player_photo,
+             p.jersey_number AS player_jersey, t.short_name AS team_short,
+             ot.short_name AS opp_short, mps.runs_scored, mps.balls_faced, mps.is_not_out,
+             MAX(
+               mps.runs_scored * 100000
+               + mps.is_not_out * 10000
+               + CASE WHEN mps.balls_faced < 9999 THEN 9999 - mps.balls_faced ELSE 0 END
+             ) AS sort_key
       FROM match_player_stats mps
       INNER JOIN matches m ON mps.match_id = m.id
       INNER JOIN tournament_editions te ON m.edition_id = te.id
@@ -872,191 +994,94 @@ class StatsRepository {
       INNER JOIN players p ON mps.player_id = p.id
       INNER JOIN teams t ON mps.team_id = t.id
       INNER JOIN teams ot ON mps.opponent_team_id = ot.id
-      WHERE ${whereParts.join(' AND ')}$stageSql
-      ORDER BY COALESCE(m.completed_at, m.created_at) ASC, m.id ASC
+      WHERE $whereSql AND mps.did_bat = 1
+      GROUP BY mps.player_id
+      ORDER BY sort_key DESC
+      LIMIT $maxLeaderboardSize
     ''', args);
 
-    final Map<int, _PlayerAgg> byPlayer = {};
+    final bestSrRows = await db.rawQuery(
+      '''
+      SELECT mps.player_id, p.name AS player_name, p.photo_path AS player_photo,
+             p.jersey_number AS player_jersey, t.short_name AS team_short,
+             ot.short_name AS opp_short, mps.runs_scored, mps.balls_faced, mps.is_not_out,
+             (mps.runs_scored * 100.0 / mps.balls_faced) AS inn_sr,
+             MAX((mps.runs_scored * 100.0 / mps.balls_faced) * 100000.0 + mps.runs_scored) AS sort_key
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      INNER JOIN players p ON mps.player_id = p.id
+      INNER JOIN teams t ON mps.team_id = t.id
+      INNER JOIN teams ot ON mps.opponent_team_id = ot.id
+      WHERE $whereSql AND mps.did_bat = 1 AND mps.balls_faced >= ?
+      GROUP BY mps.player_id
+      ORDER BY sort_key DESC
+      LIMIT $maxLeaderboardSize
+    ''',
+      [...args, innSrMinBalls],
+    );
 
-    // Per-innings SR cutoff scales by format
-    final innSrMinBalls = switch (filter.format) {
-      CricketFormat.odi => 25,
-      CricketFormat.test => 40,
-      _ => 10,
-    };
+    final bbiRows = await db.rawQuery('''
+      SELECT mps.player_id, p.name AS player_name, p.photo_path AS player_photo,
+             p.jersey_number AS player_jersey, t.short_name AS team_short,
+             ot.short_name AS opp_short, mps.wickets_taken, mps.runs_conceded, mps.balls_bowled,
+             MAX(
+               mps.wickets_taken * 100000
+               + CASE WHEN mps.runs_conceded < 9999 THEN 9999 - mps.runs_conceded ELSE 0 END
+             ) AS sort_key
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      INNER JOIN players p ON mps.player_id = p.id
+      INNER JOIN teams t ON mps.team_id = t.id
+      INNER JOIN teams ot ON mps.opponent_team_id = ot.id
+      WHERE $whereSql AND mps.balls_bowled > 0
+      GROUP BY mps.player_id
+      ORDER BY sort_key DESC
+      LIMIT $maxLeaderboardSize
+    ''', args);
 
-    for (final r in rows) {
-      final pid = (r['player_id'] as num).toInt();
-      final matchId = (r['match_id'] as num).toInt();
-      final teamShort = (r['team_short'] as String?) ?? '';
-      final oppShort = (r['opp_short'] as String?) ?? '';
-      final stage = MatchStage.fromString(
-        (r['match_stage'] as String?) ?? 'match',
-      );
-      final potmId = (r['potm_player_id'] as num?)?.toInt();
+    final bestFieldRows = await db.rawQuery('''
+      SELECT mps.player_id, p.name AS player_name, p.photo_path AS player_photo,
+             p.jersey_number AS player_jersey, t.short_name AS team_short,
+             ot.short_name AS opp_short, mps.catches, mps.stumpings, mps.run_outs,
+             MAX(mps.catches + mps.stumpings + mps.run_outs) AS best_dis
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      INNER JOIN players p ON mps.player_id = p.id
+      INNER JOIN teams t ON mps.team_id = t.id
+      INNER JOIN teams ot ON mps.opponent_team_id = ot.id
+      WHERE $whereSql AND (mps.catches + mps.stumpings + mps.run_outs) > 0
+      GROUP BY mps.player_id
+      ORDER BY best_dis DESC
+      LIMIT $maxLeaderboardSize
+    ''', args);
 
-      final agg = byPlayer.putIfAbsent(
-        pid,
-        () => _PlayerAgg(
-          playerId: pid,
-          name: (r['player_name'] as String?) ?? 'Player',
-          photoPath: r['player_photo'] as String?,
-          jerseyNumber: (r['player_jersey'] as num?)?.toInt() ?? 0,
-          latestTeamShort: teamShort,
-        ),
-      );
-      agg.latestTeamShort = teamShort;
-      final isNewMatch = agg.matchIds.add(matchId);
+    final bestImpactRows = await db.rawQuery('''
+      SELECT mps.player_id, p.name AS player_name, p.photo_path AS player_photo,
+             p.jersey_number AS player_jersey, t.short_name AS team_short,
+             ot.short_name AS opp_short, mps.did_bat, mps.runs_scored, mps.balls_faced,
+             mps.is_not_out, mps.balls_bowled, mps.wickets_taken, mps.runs_conceded,
+             MAX(mps.match_rating) AS best_rtg
+      FROM match_player_stats mps
+      INNER JOIN matches m ON mps.match_id = m.id
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions c ON te.competition_id = c.id
+      INNER JOIN players p ON mps.player_id = p.id
+      INNER JOIN teams t ON mps.team_id = t.id
+      INNER JOIN teams ot ON mps.opponent_team_id = ot.id
+      WHERE $whereSql
+      GROUP BY mps.player_id
+      ORDER BY best_rtg DESC
+      LIMIT $maxLeaderboardSize
+    ''', args);
 
-      final didBat = ((r['did_bat'] as num?)?.toInt() ?? 0) == 1;
-      final runs = (r['runs_scored'] as num?)?.toInt() ?? 0;
-      final ballsFaced = (r['balls_faced'] as num?)?.toInt() ?? 0;
-      final fours = (r['fours'] as num?)?.toInt() ?? 0;
-      final sixes = (r['sixes'] as num?)?.toInt() ?? 0;
-      final isNotOut = ((r['is_not_out'] as num?)?.toInt() ?? 0) == 1;
-      final dotsFaced = (r['dot_balls_faced'] as num?)?.toInt() ?? 0;
-
-      final ballsBowled = (r['balls_bowled'] as num?)?.toInt() ?? 0;
-      final maidens = (r['maidens'] as num?)?.toInt() ?? 0;
-      final runsConceded = (r['runs_conceded'] as num?)?.toInt() ?? 0;
-      final wickets = (r['wickets_taken'] as num?)?.toInt() ?? 0;
-      final dotsBowled = (r['dot_balls_bowled'] as num?)?.toInt() ?? 0;
-
-      final catches = (r['catches'] as num?)?.toInt() ?? 0;
-      final stumpings = (r['stumpings'] as num?)?.toInt() ?? 0;
-      final runOuts = (r['run_outs'] as num?)?.toInt() ?? 0;
-      final matchRating = (r['match_rating'] as num?)?.toDouble() ?? 0.0;
-
-      if (didBat) {
-        agg.batInnings++;
-        if (isNotOut) agg.notOuts++;
-        agg.runs += runs;
-        agg.ballsFaced += ballsFaced;
-        agg.fours += fours;
-        agg.sixes += sixes;
-        agg.dotsFaced += dotsFaced;
-
-        if (runs >= 30) agg.thirties++;
-        if (runs >= 50 && runs < 100) agg.fifties++;
-        if (runs >= 100) agg.hundreds++;
-        if (runs == 0 && !isNotOut) agg.ducks++;
-
-        final betterHs =
-            runs > agg.highScore ||
-            (runs == agg.highScore && isNotOut && !agg.highScoreNotOut) ||
-            (runs == agg.highScore &&
-                isNotOut == agg.highScoreNotOut &&
-                ballsFaced < agg.highScoreBalls);
-        if (betterHs) {
-          agg.highScore = runs;
-          agg.highScoreNotOut = isNotOut;
-          agg.highScoreBalls = ballsFaced;
-          agg.highScoreOpp = oppShort;
-        }
-
-        if (ballsFaced >= innSrMinBalls) {
-          final sr = (runs / ballsFaced) * 100.0;
-          if (sr > agg.bestInnSr ||
-              (sr == agg.bestInnSr && runs > agg.bestInnSrRuns)) {
-            agg.bestInnSr = sr;
-            agg.bestInnSrScore = '$runs${isNotOut ? '*' : ''}($ballsFaced)';
-            agg.bestInnSrOpp = oppShort;
-            agg.bestInnSrRuns = runs;
-          }
-        }
-      }
-
-      if (ballsBowled > 0) {
-        agg.bowlInnings++;
-        agg.ballsBowled += ballsBowled;
-        agg.maidens += maidens;
-        agg.runsConceded += runsConceded;
-        agg.wickets += wickets;
-        agg.dotsBowled += dotsBowled;
-
-        if (wickets >= 3) agg.threeW++;
-        if (wickets >= 4) agg.fourW++;
-        if (wickets >= 5) agg.fiveW++;
-
-        final betterBbi =
-            wickets > agg.bestBowlWkts ||
-            (wickets == agg.bestBowlWkts && runsConceded < agg.bestBowlRuns);
-        if (betterBbi) {
-          agg.bestBowlWkts = wickets;
-          agg.bestBowlRuns = runsConceded;
-          agg.bestBowlBalls = ballsBowled;
-          agg.bestBowlOpp = oppShort;
-        }
-      }
-
-      final matchDis = catches + stumpings + runOuts;
-      agg.catches += catches;
-      agg.stumpings += stumpings;
-      agg.runOuts += runOuts;
-      if (matchDis > agg.bestFieldMatch) {
-        agg.bestFieldMatch = matchDis;
-        final parts = <String>[];
-        if (catches > 0) parts.add('${catches}c');
-        if (stumpings > 0) parts.add('${stumpings}st');
-        if (runOuts > 0) parts.add('${runOuts}ro');
-        agg.bestFieldType = parts.join(' ');
-        agg.bestFieldOpp = oppShort;
-      }
-
-      if (isNewMatch) {
-        final isPotm = potmId != null && potmId == pid;
-        if (isPotm) agg.potmCount++;
-        agg.totalMatchRating += matchRating;
-        agg.totalPottRating += RatingEngine.calculatePottMatchContribution(
-          matchRating: matchRating,
-          stage: stage,
-          isPotm: isPotm,
-        );
-
-        if (matchRating > agg.bestMatchRating) {
-          agg.bestMatchRating = matchRating;
-          final perfParts = <String>[];
-          if (didBat) perfParts.add('$runs${isNotOut ? '*' : ''}($ballsFaced)');
-          if (ballsBowled > 0) perfParts.add('$wickets/$runsConceded');
-          agg.bestMatchPerf = perfParts.isEmpty
-              ? 'Field'
-              : perfParts.join(' & ');
-          agg.bestMatchOpp = oppShort;
-        }
-      }
-
-      final mFmt = CricketFormat.fromString(
-        (r['match_format'] as String?) ?? 't20',
-      );
-      final splitBreakdown = RatingEngine.calculateMatchRating(
-        format: mFmt,
-        didBat: didBat,
-        runs: runs,
-        ballsFaced: ballsFaced,
-        fours: fours,
-        sixes: sixes,
-        isOut: didBat && !isNotOut,
-        ballsBowled: ballsBowled,
-        maidens: maidens,
-        runsConceded: runsConceded,
-        wickets: wickets,
-        catches: catches,
-        stumpings: stumpings,
-        runOuts: runOuts,
-      );
-      final stMult = RatingEngine.stageMultiplier(stage);
-      if (didBat) {
-        agg.yearBatRating += splitBreakdown.battingPoints * stMult;
-      }
-      if (ballsBowled > 0) {
-        agg.yearBowlRating += splitBreakdown.bowlingPoints * stMult;
-      }
-    }
-
-    final players = byPlayer.values.toList();
     final isCouncilAllTime = filter.isAllTimeCouncil;
 
-    // Smart minimum cutoffs (with automatic early-season relaxation if < 3 qualify)
     final minBatInn = isCouncilAllTime ? 5 : 2;
     final minBatDis = isCouncilAllTime ? 3 : 1;
     final minBatBalls = switch (filter.format) {
@@ -1175,23 +1200,17 @@ class StatsRepository {
         col1Label: 'HS',
         col2Label: 'Balls',
         col3Label: 'Opp',
-        entries: top100(
-          players.where((p) => p.highScore >= 0).toList(),
-          (a, b) {
-            final c = b.highScore.compareTo(a.highScore);
-            if (c != 0) return c;
-            if (a.highScoreNotOut != b.highScoreNotOut) {
-              return b.highScoreNotOut ? 1 : -1;
-            }
-            return a.highScoreBalls.compareTo(b.highScoreBalls);
-          },
-          (p) => pEntry(
-            p,
-            '${p.highScore}${p.highScoreNotOut ? '*' : ''}',
-            '${p.highScoreBalls}',
-            p.highScoreOpp,
-          ),
-        ),
+        entries: hsRows.map((r) {
+          final runs = (r['runs_scored'] as num?)?.toInt() ?? 0;
+          final balls = (r['balls_faced'] as num?)?.toInt() ?? 0;
+          final notOut = ((r['is_not_out'] as num?)?.toInt() ?? 0) == 1;
+          return rowEntry(
+            r,
+            '$runs${notOut ? '*' : ''}',
+            '$balls',
+            (r['opp_short'] as String?) ?? '',
+          );
+        }).toList(),
       ),
     );
 
@@ -1372,19 +1391,18 @@ class StatsRepository {
         col2Label: 'Score',
         col3Label: 'Opp',
         cutoffNote: 'Min $innSrMinBalls balls faced in an innings',
-        entries: top100(
-          players.where((p) => p.bestInnSr >= 0).toList(),
-          (a, b) {
-            final c = b.bestInnSr.compareTo(a.bestInnSr);
-            return c != 0 ? c : b.bestInnSrRuns.compareTo(a.bestInnSrRuns);
-          },
-          (p) => pEntry(
-            p,
-            p.bestInnSr.toStringAsFixed(1),
-            p.bestInnSrScore,
-            p.bestInnSrOpp,
-          ),
-        ),
+        entries: bestSrRows.map((r) {
+          final sr = (r['inn_sr'] as num?)?.toDouble() ?? 0.0;
+          final runs = (r['runs_scored'] as num?)?.toInt() ?? 0;
+          final balls = (r['balls_faced'] as num?)?.toInt() ?? 0;
+          final notOut = ((r['is_not_out'] as num?)?.toInt() ?? 0) == 1;
+          return rowEntry(
+            r,
+            sr.toStringAsFixed(1),
+            '$runs${notOut ? '*' : ''}($balls)',
+            (r['opp_short'] as String?) ?? '',
+          );
+        }).toList(),
       ),
     );
 
@@ -1505,19 +1523,17 @@ class StatsRepository {
         col1Label: 'BBI',
         col2Label: 'Ov',
         col3Label: 'Opp',
-        entries: top100(
-          players.where((p) => p.bestBowlWkts >= 0).toList(),
-          (a, b) {
-            final c = b.bestBowlWkts.compareTo(a.bestBowlWkts);
-            return c != 0 ? c : a.bestBowlRuns.compareTo(b.bestBowlRuns);
-          },
-          (p) => pEntry(
-            p,
-            '${p.bestBowlWkts}/${p.bestBowlRuns}',
-            _oversFmt(p.bestBowlBalls),
-            p.bestBowlOpp,
-          ),
-        ),
+        entries: bbiRows.map((r) {
+          final w = (r['wickets_taken'] as num?)?.toInt() ?? 0;
+          final rc = (r['runs_conceded'] as num?)?.toInt() ?? 0;
+          final bb = (r['balls_bowled'] as num?)?.toInt() ?? 0;
+          return rowEntry(
+            r,
+            '$w/$rc',
+            _oversFmt(bb),
+            (r['opp_short'] as String?) ?? '',
+          );
+        }).toList(),
       ),
     );
 
@@ -1797,12 +1813,21 @@ class StatsRepository {
         col1Label: 'Dis',
         col2Label: 'Type',
         col3Label: 'Opp',
-        entries: top100(
-          players.where((p) => p.bestFieldMatch > 0).toList(),
-          (a, b) => b.bestFieldMatch.compareTo(a.bestFieldMatch),
-          (p) =>
-              pEntry(p, '${p.bestFieldMatch}', p.bestFieldType, p.bestFieldOpp),
-        ),
+        entries: bestFieldRows.map((r) {
+          final ct = (r['catches'] as num?)?.toInt() ?? 0;
+          final st = (r['stumpings'] as num?)?.toInt() ?? 0;
+          final ro = (r['run_outs'] as num?)?.toInt() ?? 0;
+          final parts = <String>[];
+          if (ct > 0) parts.add('${ct}c');
+          if (st > 0) parts.add('${st}st');
+          if (ro > 0) parts.add('${ro}ro');
+          return rowEntry(
+            r,
+            '${ct + st + ro}',
+            parts.join(' '),
+            (r['opp_short'] as String?) ?? '',
+          );
+        }).toList(),
       ),
     );
 
@@ -1854,16 +1879,25 @@ class StatsRepository {
         col1Label: 'Rtg',
         col2Label: 'Perf',
         col3Label: 'Opp',
-        entries: top100(
-          players.where((p) => p.bestMatchRating > -900).toList(),
-          (a, b) => b.bestMatchRating.compareTo(a.bestMatchRating),
-          (p) => pEntry(
-            p,
-            p.bestMatchRating.toStringAsFixed(0),
-            p.bestMatchPerf,
-            p.bestMatchOpp,
-          ),
-        ),
+        entries: bestImpactRows.map((r) {
+          final rtg = (r['best_rtg'] as num?)?.toDouble() ?? 0.0;
+          final didBat = ((r['did_bat'] as num?)?.toInt() ?? 0) == 1;
+          final runs = (r['runs_scored'] as num?)?.toInt() ?? 0;
+          final ballsF = (r['balls_faced'] as num?)?.toInt() ?? 0;
+          final notOut = ((r['is_not_out'] as num?)?.toInt() ?? 0) == 1;
+          final ballsB = (r['balls_bowled'] as num?)?.toInt() ?? 0;
+          final wkts = (r['wickets_taken'] as num?)?.toInt() ?? 0;
+          final runsC = (r['runs_conceded'] as num?)?.toInt() ?? 0;
+          final perfParts = <String>[];
+          if (didBat) perfParts.add('$runs${notOut ? '*' : ''}($ballsF)');
+          if (ballsB > 0) perfParts.add('$wkts/$runsC');
+          return rowEntry(
+            r,
+            rtg.toStringAsFixed(0),
+            perfParts.isEmpty ? 'Field' : perfParts.join(' & '),
+            (r['opp_short'] as String?) ?? '',
+          );
+        }).toList(),
       ),
     );
 
@@ -1878,6 +1912,53 @@ class StatsRepository {
           ),
         );
       } else {
+        // Compute exact Year Batting & Bowling split ratings only for the selected single year
+        final yearSplitRows = await db.rawQuery('''
+          SELECT mps.player_id, mps.did_bat, mps.runs_scored, mps.balls_faced,
+                 mps.fours, mps.sixes, mps.is_not_out, mps.balls_bowled,
+                 mps.maidens, mps.runs_conceded, mps.wickets_taken,
+                 mps.catches, mps.stumpings, mps.run_outs,
+                 m.format AS match_format, m.match_stage
+          FROM match_player_stats mps
+          INNER JOIN matches m ON mps.match_id = m.id
+          INNER JOIN tournament_editions te ON m.edition_id = te.id
+          INNER JOIN competitions c ON te.competition_id = c.id
+          WHERE $whereSql
+        ''', args);
+
+        final Map<int, _PlayerAgg> byId = {
+          for (final p in players) p.playerId: p,
+        };
+        for (final r in yearSplitRows) {
+          final agg = byId[(r['player_id'] as num).toInt()];
+          if (agg == null) continue;
+          final didBat = ((r['did_bat'] as num?)?.toInt() ?? 0) == 1;
+          final ballsB = (r['balls_bowled'] as num?)?.toInt() ?? 0;
+          final split = RatingEngine.calculateMatchRating(
+            format: CricketFormat.fromString(
+              (r['match_format'] as String?) ?? 't20',
+            ),
+            didBat: didBat,
+            runs: (r['runs_scored'] as num?)?.toInt() ?? 0,
+            ballsFaced: (r['balls_faced'] as num?)?.toInt() ?? 0,
+            fours: (r['fours'] as num?)?.toInt() ?? 0,
+            sixes: (r['sixes'] as num?)?.toInt() ?? 0,
+            isOut: didBat && (((r['is_not_out'] as num?)?.toInt() ?? 0) != 1),
+            ballsBowled: ballsB,
+            maidens: (r['maidens'] as num?)?.toInt() ?? 0,
+            runsConceded: (r['runs_conceded'] as num?)?.toInt() ?? 0,
+            wickets: (r['wickets_taken'] as num?)?.toInt() ?? 0,
+            catches: (r['catches'] as num?)?.toInt() ?? 0,
+            stumpings: (r['stumpings'] as num?)?.toInt() ?? 0,
+            runOuts: (r['run_outs'] as num?)?.toInt() ?? 0,
+          );
+          final stMult = RatingEngine.stageMultiplier(
+            MatchStage.fromString((r['match_stage'] as String?) ?? 'match'),
+          );
+          if (didBat) agg.yearBatRating += split.battingPoints * stMult;
+          if (ballsB > 0) agg.yearBowlRating += split.bowlingPoints * stMult;
+        }
+
         boards.addAll([
           StatLeaderboard(
             id: 'year_mvp_rating',
@@ -2154,7 +2235,8 @@ class StatsRepository {
     final stageSql = _buildStageWhereClause(filter.stageFilter);
 
     final matchRows = await db.rawQuery('''
-      SELECT m.*,
+      SELECT m.id, m.edition_id, m.team_a_id, m.team_b_id, m.overs_limit,
+             m.status, m.result_type, m.winner_team_id,
              ta.name AS team_a_name, ta.short_name AS team_a_short, ta.logo_path AS team_a_logo,
              tb.name AS team_b_name, tb.short_name AS team_b_short, tb.logo_path AS team_b_logo
       FROM matches m
@@ -2167,7 +2249,8 @@ class StatsRepository {
     ''', args);
 
     final innRows = await db.rawQuery('''
-      SELECT mi.*
+      SELECT mi.match_id, mi.innings_number, mi.batting_team_id, mi.bowling_team_id,
+             mi.runs, mi.wickets, mi.balls_bowled, mi.is_all_out
       FROM match_innings mi
       INNER JOIN matches m ON mi.match_id = m.id
       INNER JOIN tournament_editions te ON m.edition_id = te.id
@@ -2955,7 +3038,6 @@ class StatsRepository {
     );
 
     // --- TEAM RANKINGS (Pinned at the End) ---
-    // --- TEAM RANKINGS (Pinned at the End) ---
     final ratingFmt = filter.format ?? CricketFormat.t20;
     if (filter.scope == StatsScope.council &&
         filter.councilId != null &&
@@ -3217,43 +3299,69 @@ class StatsRepository {
     return list.take(topN).toList();
   }
 
-  /// Reverse-chronological live & finalized match history for a Team.
+  /// Reverse-chronological paginated live & finalized match history for a Team (zero N+1 queries).
   static Future<List<TeamMatchHistoryItem>> loadTeamMatchHistory(
-    int teamId,
-  ) async {
+    int teamId, {
+    int limit = 50,
+    int offset = 0,
+  }) async {
     final db = await DatabaseHelper.instance.database;
     final rows = await db.rawQuery(
       '''
-    SELECT m.*,
-           ta.name AS team_a_name, ta.short_name AS team_a_short, ta.logo_path AS team_a_logo,
-           tb.name AS team_b_name, tb.short_name AS team_b_short, tb.logo_path AS team_b_logo,
-           tw.name AS winner_team_name,
-           te.competition_id AS ed_comp_id,
-           te.year AS ed_year,
-           te.season_number AS ed_season,
-           te.image_path AS ed_image,
-           te.status AS ed_status,
-           te.winner_team_id AS ed_winner_id,
-           te.created_at AS ed_created_at,
-           comp.name AS comp_name,
-           comp.council_id AS council_id,
-           c.name AS council_name
-    FROM matches m
-    INNER JOIN tournament_editions te ON m.edition_id = te.id
-    INNER JOIN competitions comp ON te.competition_id = comp.id
-    INNER JOIN councils c ON comp.council_id = c.id
-    INNER JOIN teams ta ON m.team_a_id = ta.id
-    INNER JOIN teams tb ON m.team_b_id = tb.id
-    LEFT JOIN teams tw ON m.winner_team_id = tw.id
-    WHERE (m.team_a_id = ? OR m.team_b_id = ?)
-      AND m.status IN ('ongoing', 'completed', 'abandoned')
-    ORDER BY
-      CASE m.status WHEN 'ongoing' THEN 0 ELSE 1 END,
-      COALESCE(m.completed_at, m.created_at) DESC,
-      m.id DESC
-  ''',
-      [teamId, teamId],
+      SELECT m.id, m.edition_id, m.group_id, m.counts_for_points, m.match_stage,
+             m.match_title, m.format, m.overs_limit, m.year,
+             m.team_a_id, m.team_b_id, m.toss_winner_id, m.toss_decision,
+             m.status, m.result_type, m.winner_team_id, m.result_summary,
+             m.potm_player_id, m.created_at, m.completed_at,
+             CASE WHEN m.status = 'ongoing' THEN m.live_state_json ELSE NULL END AS live_state_json,
+             ta.name AS team_a_name, ta.short_name AS team_a_short, ta.logo_path AS team_a_logo,
+             tb.name AS team_b_name, tb.short_name AS team_b_short, tb.logo_path AS team_b_logo,
+             tw.name AS winner_team_name,
+             te.competition_id AS ed_comp_id,
+             te.year AS ed_year,
+             te.season_number AS ed_season,
+             te.image_path AS ed_image,
+             te.status AS ed_status,
+             te.winner_team_id AS ed_winner_id,
+             te.created_at AS ed_created_at,
+             comp.name AS comp_name,
+             comp.council_id AS council_id,
+             c.name AS council_name
+      FROM matches m
+      INNER JOIN tournament_editions te ON m.edition_id = te.id
+      INNER JOIN competitions comp ON te.competition_id = comp.id
+      INNER JOIN councils c ON comp.council_id = c.id
+      INNER JOIN teams ta ON m.team_a_id = ta.id
+      INNER JOIN teams tb ON m.team_b_id = tb.id
+      LEFT JOIN teams tw ON m.winner_team_id = tw.id
+      WHERE (m.team_a_id = ? OR m.team_b_id = ?)
+        AND m.status IN ('ongoing', 'completed', 'abandoned')
+      ORDER BY
+        CASE m.status WHEN 'ongoing' THEN 0 ELSE 1 END,
+        COALESCE(m.completed_at, m.created_at) DESC,
+        m.id DESC
+      LIMIT ? OFFSET ?
+    ''',
+      [teamId, teamId, limit, offset],
     );
+
+    if (rows.isEmpty) return [];
+
+    // Fetch all innings for this page in ONE batched query
+    final pageIds = rows.map((r) => (r['id'] as num).toInt()).toList();
+    final placeholders = List.filled(pageIds.length, '?').join(',');
+    final allInnings = await db.rawQuery('''
+      SELECT match_id, batting_team_id, runs, wickets, balls_bowled
+      FROM match_innings
+      WHERE is_super_over = 0 AND match_id IN ($placeholders)
+      ORDER BY match_id ASC, innings_number ASC
+    ''', pageIds);
+
+    final Map<int, DbRowList> inningsByMatch = {};
+    for (final ir in allInnings) {
+      final mid = (ir['match_id'] as num).toInt();
+      inningsByMatch.putIfAbsent(mid, () => <DbRow>[]).add(ir);
+    }
 
     final items = <TeamMatchHistoryItem>[];
     for (final row in rows) {
@@ -3261,15 +3369,9 @@ class StatsRepository {
       final teamAId = (row['team_a_id'] as num).toInt();
       final teamBId = (row['team_b_id'] as num).toInt();
 
-      final inningsRows = await db.query(
-        'match_innings',
-        where: 'match_id = ? AND is_super_over = 0',
-        whereArgs: [matchId],
-        orderBy: 'innings_number ASC',
-      );
-
       String? scoreA;
       String? scoreB;
+      final inningsRows = inningsByMatch[matchId] ?? const [];
       for (final inn in inningsRows) {
         final batId = (inn['batting_team_id'] as num).toInt();
         final runs = (inn['runs'] as num?)?.toInt() ?? 0;
@@ -3339,34 +3441,57 @@ class StatsRepository {
     return items;
   }
 
-  /// All tournament editions participated in by a Team with per-edition W/L record.
+  /// All tournament editions participated in by a Team with per-edition W/L record (single SQL query).
   static Future<List<TeamTournamentRecord>> loadTeamTournaments(
     int teamId,
   ) async {
     final db = await DatabaseHelper.instance.database;
     final rows = await db.rawQuery(
       '''
-    SELECT te.*,
-           comp.name AS competition_name,
-           comp.council_id AS council_id,
-           tw.name AS winner_team_name,
-           c.name AS council_name,
-           c.logo_path AS council_logo,
-           c.founded_year AS council_founded_year,
-           c.created_at AS council_created_at
-    FROM edition_teams et
-    INNER JOIN tournament_editions te ON et.edition_id = te.id
-    INNER JOIN competitions comp ON te.competition_id = comp.id
-    INNER JOIN councils c ON comp.council_id = c.id
-    LEFT JOIN teams tw ON te.winner_team_id = tw.id
-    WHERE et.team_id = ?
-    ORDER BY te.year DESC, te.created_at DESC
-  ''',
-      [teamId],
+      SELECT te.*,
+             comp.name AS competition_name,
+             comp.council_id AS council_id,
+             tw.name AS winner_team_name,
+             c.name AS council_name,
+             c.logo_path AS council_logo,
+             c.founded_year AS council_founded_year,
+             c.created_at AS council_created_at,
+             COUNT(m.id) AS total_matches,
+             COALESCE(SUM(CASE
+               WHEN m.status = 'completed'
+                    AND COALESCE(m.result_type, '') NOT IN ('no_result', 'tie')
+                    AND m.winner_team_id = ?
+               THEN 1 ELSE 0 END), 0) AS won_cnt,
+             COALESCE(SUM(CASE
+               WHEN m.status = 'completed'
+                    AND COALESCE(m.result_type, '') NOT IN ('no_result', 'tie')
+                    AND m.winner_team_id IS NOT NULL
+                    AND m.winner_team_id != ?
+               THEN 1 ELSE 0 END), 0) AS lost_cnt,
+             COALESCE(SUM(CASE
+               WHEN m.id IS NOT NULL AND (
+                 m.status = 'abandoned'
+                 OR COALESCE(m.result_type, '') IN ('no_result', 'tie')
+                 OR m.winner_team_id IS NULL
+               )
+               THEN 1 ELSE 0 END), 0) AS nr_cnt
+      FROM edition_teams et
+      INNER JOIN tournament_editions te ON et.edition_id = te.id
+      INNER JOIN competitions comp ON te.competition_id = comp.id
+      INNER JOIN councils c ON comp.council_id = c.id
+      LEFT JOIN teams tw ON te.winner_team_id = tw.id
+      LEFT JOIN matches m
+        ON m.edition_id = te.id
+        AND (m.team_a_id = ? OR m.team_b_id = ?)
+        AND m.status IN ('completed', 'abandoned')
+      WHERE et.team_id = ?
+      GROUP BY te.id
+      ORDER BY te.year DESC, te.created_at DESC
+    ''',
+      [teamId, teamId, teamId, teamId, teamId],
     );
 
-    final records = <TeamTournamentRecord>[];
-    for (final r in rows) {
+    return rows.map((r) {
       final edition = TournamentEdition.fromJoinedMap(r);
       final council = Council(
         id: (r['council_id'] as num).toInt(),
@@ -3375,51 +3500,16 @@ class StatsRepository {
         foundedYear: (r['council_founded_year'] as num?)?.toInt() ?? 2025,
         createdAt: DateTime.parse(r['council_created_at'] as String),
       );
-
-      final matchRows = await db.rawQuery(
-        '''
-      SELECT status, result_type, winner_team_id
-      FROM matches
-      WHERE edition_id = ?
-        AND (team_a_id = ? OR team_b_id = ?)
-        AND status IN ('completed', 'abandoned')
-    ''',
-        [edition.id, teamId, teamId],
+      return TeamTournamentRecord(
+        edition: edition,
+        council: council,
+        matches: (r['total_matches'] as num?)?.toInt() ?? 0,
+        won: (r['won_cnt'] as num?)?.toInt() ?? 0,
+        lost: (r['lost_cnt'] as num?)?.toInt() ?? 0,
+        noResult: (r['nr_cnt'] as num?)?.toInt() ?? 0,
+        isChampion: edition.isCompleted && edition.winnerTeamId == teamId,
       );
-
-      int won = 0;
-      int lost = 0;
-      int nr = 0;
-      for (final m in matchRows) {
-        final status = (m['status'] as String?) ?? '';
-        final rType = m['result_type'] as String?;
-        final winId = (m['winner_team_id'] as num?)?.toInt();
-        if (status == 'abandoned' ||
-            rType == 'no_result' ||
-            rType == 'tie' ||
-            winId == null) {
-          nr++;
-        } else if (winId == teamId) {
-          won++;
-        } else {
-          lost++;
-        }
-      }
-
-      records.add(
-        TeamTournamentRecord(
-          edition: edition,
-          council: council,
-          matches: matchRows.length,
-          won: won,
-          lost: lost,
-          noResult: nr,
-          isChampion: edition.isCompleted && edition.winnerTeamId == teamId,
-        ),
-      );
-    }
-
-    return records;
+    }).toList();
   }
 
   /// Distinct years in which a team has finalized matches (descending).
@@ -3470,75 +3560,63 @@ class StatsRepository {
         args.add(format.name);
       }
 
-      final matchRows = await db.rawQuery('''
-      SELECT m.id, m.status, m.result_type, m.winner_team_id
-      FROM matches m
-      WHERE ${whereParts.join(' AND ')}
-    ''', args);
+      final whereSql = whereParts.join(' AND ');
 
-      int matches = matchRows.length;
-      int won = 0;
-      int lost = 0;
-      int decided = 0;
-
-      for (final m in matchRows) {
-        final status = (m['status'] as String?) ?? '';
-        final rType = m['result_type'] as String?;
-        final winId = (m['winner_team_id'] as num?)?.toInt();
-        if (status == 'abandoned' || rType == 'no_result') continue;
-        if (winId == null || rType == 'tie') {
-          decided++;
-        } else if (winId == teamId) {
-          won++;
-          decided++;
-        } else {
-          lost++;
-          decided++;
-        }
-      }
-
-      final winPct = decided > 0 ? (won / decided) * 100.0 : 0.0;
-
-      // High Score & Low Score from main-match innings
-      final innRows = await db.rawQuery(
+      final matchAggRows = await db.rawQuery(
         '''
-      SELECT mi.runs, mi.innings_number, mi.balls_bowled,
-             m.status, m.winner_team_id
-      FROM match_innings mi
-      INNER JOIN matches m ON mi.match_id = m.id
-      WHERE ${whereParts.join(' AND ')}
-        AND mi.batting_team_id = ?
-        AND mi.is_super_over = 0
-    ''',
-        [...args, teamId],
+        SELECT COUNT(*) AS total_matches,
+               COALESCE(SUM(CASE
+                 WHEN m.status = 'completed'
+                      AND COALESCE(m.result_type, '') NOT IN ('no_result', 'tie')
+                      AND m.winner_team_id = ?
+                 THEN 1 ELSE 0 END), 0) AS won_cnt,
+               COALESCE(SUM(CASE
+                 WHEN m.status = 'completed'
+                      AND COALESCE(m.result_type, '') NOT IN ('no_result', 'tie')
+                      AND m.winner_team_id IS NOT NULL
+                      AND m.winner_team_id != ?
+                 THEN 1 ELSE 0 END), 0) AS lost_cnt,
+               COALESCE(SUM(CASE
+                 WHEN m.status = 'completed'
+                      AND COALESCE(m.result_type, '') != 'no_result'
+                 THEN 1 ELSE 0 END), 0) AS decided_cnt
+        FROM matches m
+        WHERE $whereSql
+      ''',
+        [teamId, teamId, ...args],
       );
 
-      int highScore = 0;
-      int lowScoreStrict = 99999;
-      int lowScoreFallback = 99999;
+      final ma = matchAggRows.first;
+      final matches = (ma['total_matches'] as num?)?.toInt() ?? 0;
+      final won = (ma['won_cnt'] as num?)?.toInt() ?? 0;
+      final lost = (ma['lost_cnt'] as num?)?.toInt() ?? 0;
+      final decided = (ma['decided_cnt'] as num?)?.toInt() ?? 0;
+      final winPct = decided > 0 ? (won / decided) * 100.0 : 0.0;
 
-      for (final ir in innRows) {
-        final runs = (ir['runs'] as num?)?.toInt() ?? 0;
-        final innNum = (ir['innings_number'] as num?)?.toInt() ?? 1;
-        final balls = (ir['balls_bowled'] as num?)?.toInt() ?? 0;
-        final status = (ir['status'] as String?) ?? '';
-        final winId = (ir['winner_team_id'] as num?)?.toInt();
+      final scoreAggRows = await db.rawQuery(
+        '''
+        SELECT COALESCE(MAX(mi.runs), 0) AS high_score,
+               MIN(CASE
+                 WHEN m.status = 'completed' AND mi.balls_bowled > 0
+                      AND NOT (mi.innings_number = 2 AND m.winner_team_id = ?)
+                 THEN mi.runs ELSE NULL END) AS low_strict,
+               MIN(CASE WHEN mi.balls_bowled > 0 THEN mi.runs ELSE NULL END) AS low_fallback
+        FROM match_innings mi
+        INNER JOIN matches m ON mi.match_id = m.id
+        WHERE $whereSql
+          AND mi.batting_team_id = ?
+          AND mi.is_super_over = 0
+      ''',
+        [teamId, ...args, teamId],
+      );
 
-        if (runs > highScore) highScore = runs;
-        if (balls > 0 && runs < lowScoreFallback) lowScoreFallback = runs;
+      final sa = scoreAggRows.first;
+      final highScore = (sa['high_score'] as num?)?.toInt() ?? 0;
+      final lowScore =
+          (sa['low_strict'] as num?)?.toInt() ??
+          (sa['low_fallback'] as num?)?.toInt() ??
+          0;
 
-        final isWinningChase =
-            innNum == 2 && status == 'completed' && winId == teamId;
-        if (status == 'completed' && !isWinningChase && balls > 0) {
-          if (runs < lowScoreStrict) lowScoreStrict = runs;
-        }
-      }
-
-      final lowScore = lowScoreStrict < 99999
-          ? lowScoreStrict
-          : (lowScoreFallback < 99999 ? lowScoreFallback : 0);
-
-      // Most Runs & Most Wickets for this team under the exact same scope
       final pWhere = <String>[
         "m.status IN ('completed', 'abandoned')",
         'mps.team_id = ?',
@@ -3554,28 +3632,28 @@ class StatsRepository {
       }
 
       final topRunsRows = await db.rawQuery('''
-      SELECT p.name, SUM(mps.runs_scored) AS total_runs
-      FROM match_player_stats mps
-      INNER JOIN matches m ON mps.match_id = m.id
-      INNER JOIN players p ON mps.player_id = p.id
-      WHERE ${pWhere.join(' AND ')}
-      GROUP BY mps.player_id
-      HAVING SUM(mps.runs_scored) > 0
-      ORDER BY SUM(mps.runs_scored) DESC, SUM(mps.balls_faced) ASC
-      LIMIT 1
-    ''', pArgs);
+        SELECT p.name, SUM(mps.runs_scored) AS total_runs
+        FROM match_player_stats mps
+        INNER JOIN matches m ON mps.match_id = m.id
+        INNER JOIN players p ON mps.player_id = p.id
+        WHERE ${pWhere.join(' AND ')}
+        GROUP BY mps.player_id
+        HAVING SUM(mps.runs_scored) > 0
+        ORDER BY SUM(mps.runs_scored) DESC, SUM(mps.balls_faced) ASC
+        LIMIT 1
+      ''', pArgs);
 
       final topWktsRows = await db.rawQuery('''
-      SELECT p.name, SUM(mps.wickets_taken) AS total_wickets
-      FROM match_player_stats mps
-      INNER JOIN matches m ON mps.match_id = m.id
-      INNER JOIN players p ON mps.player_id = p.id
-      WHERE ${pWhere.join(' AND ')}
-      GROUP BY mps.player_id
-      HAVING SUM(mps.wickets_taken) > 0
-      ORDER BY SUM(mps.wickets_taken) DESC, SUM(mps.runs_conceded) ASC
-      LIMIT 1
-    ''', pArgs);
+        SELECT p.name, SUM(mps.wickets_taken) AS total_wickets
+        FROM match_player_stats mps
+        INNER JOIN matches m ON mps.match_id = m.id
+        INNER JOIN players p ON mps.player_id = p.id
+        WHERE ${pWhere.join(' AND ')}
+        GROUP BY mps.player_id
+        HAVING SUM(mps.wickets_taken) > 0
+        ORDER BY SUM(mps.wickets_taken) DESC, SUM(mps.runs_conceded) ASC
+        LIMIT 1
+      ''', pArgs);
 
       return <String, dynamic>{
         'matches': matches,

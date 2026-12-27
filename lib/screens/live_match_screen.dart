@@ -3513,5 +3513,13 @@ class _WormChartPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _WormChartPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _WormChartPainter oldDelegate) {
+    return oldDelegate.maxOvers != maxOvers ||
+        oldDelegate.series1.length != series1.length ||
+        oldDelegate.series2.length != series2.length ||
+        oldDelegate.wicketOvers1.length != wicketOvers1.length ||
+        oldDelegate.wicketOvers2.length != wicketOvers2.length ||
+        (series1.isNotEmpty && oldDelegate.series1.last != series1.last) ||
+        (series2.isNotEmpty && oldDelegate.series2.last != series2.last);
+  }
 }
