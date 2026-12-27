@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:label="score_sim"
+        android:label="Score Sim"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

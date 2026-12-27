@@ -114,8 +114,7 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
         _career = career;
         _isLoading = false;
       });
-    } catch (e, st) {
-      debugPrint('PlayerProfileScreen._initProfile error: $e\n$st');
+    } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
   }
@@ -1635,7 +1634,12 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
           },
         );
       },
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(
+        const Duration(milliseconds: 350),
+        searchController.dispose,
+      );
+    });
   }
 
   Widget _buildCompareBarRow({

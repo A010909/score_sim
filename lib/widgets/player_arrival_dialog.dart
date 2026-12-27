@@ -490,10 +490,7 @@ Future<void> showOpenersArrivalDialog({
     isBowlingMode: false,
   );
 
-  final list = <_ArrivalPlayerBundle>[
-    if (striker != null) striker,
-    if (nonStriker != null) nonStriker,
-  ];
+  final list = <_ArrivalPlayerBundle>[?striker, ?nonStriker];
   if (list.isEmpty || !context.mounted) return;
 
   await showDialog<void>(

@@ -674,7 +674,13 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        nameController.dispose();
+        jerseyController.dispose();
+        idController.dispose();
+      });
+    });
   }
 
   // ===========================================================================
@@ -2302,7 +2308,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         itemCount: _tabs.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
           final isSelected = _selectedTabIndex == index;
           return GestureDetector(

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../engine/media_storage.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
@@ -200,7 +201,12 @@ class _TeamsScreenState extends State<TeamsScreen> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        nameController.dispose();
+        shortNameController.dispose();
+      });
+    });
   }
 
   Future<void> _confirmDeleteTeam(Team team) async {

@@ -839,8 +839,8 @@ class LiveMatchController {
 
     if (inn.strikerId == null) {
       inn.strikerId = batterId;
-    } else if (inn.nonStrikerId == null) {
-      inn.nonStrikerId = batterId;
+    } else {
+      inn.nonStrikerId ??= batterId;
     }
 
     final s = inn.striker;

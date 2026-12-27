@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+
 import '../engine/media_storage.dart';
 import 'tournament_detail_screen.dart';
 import '../database/database_helper.dart';
@@ -68,8 +69,7 @@ class _TournamentsScreenState extends State<TournamentsScreen> {
         _tournaments = tournaments;
         _competitions = competitions;
       });
-    } catch (e, st) {
-      debugPrint('TournamentsScreen._loadTournaments error: $e\n$st');
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Failed to load tournaments: $e')),
@@ -87,6 +87,8 @@ class _TournamentsScreenState extends State<TournamentsScreen> {
     final seasonController = TextEditingController(text: '1');
     String? pickedImagePath;
     String? errorMsg;
+    bool isSheetOpen = true;
+    int seasonLookupSeq = 0;
 
     showModalBottomSheet(
       context: context,
@@ -99,8 +101,10 @@ class _TournamentsScreenState extends State<TournamentsScreen> {
           builder: (context, setSheetState) {
             Future<void> suggestSeasonForName(String rawName) async {
               if (widget.council.id == null) return;
+              final seq = ++seasonLookupSeq;
               final nextSeason = await DatabaseHelper.instance
                   .getNextSeasonNumber(widget.council.id!, rawName);
+              if (!isSheetOpen || seq != seasonLookupSeq) return;
               seasonController.text = nextSeason.toString();
             }
 
@@ -351,7 +355,13 @@ class _TournamentsScreenState extends State<TournamentsScreen> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      isSheetOpen = false;
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        nameController.dispose();
+        seasonController.dispose();
+      });
+    });
   }
 
   Widget _buildYearDropdownBar() {

@@ -57,8 +57,7 @@ class _CouncilInfoScreenState extends State<CouncilInfoScreen>
       );
       if (!mounted) return;
       setState(() => _bundle = data);
-    } catch (e, st) {
-      debugPrint('CouncilInfoScreen._loadInfo error: $e\n$st');
+    } catch (_) {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

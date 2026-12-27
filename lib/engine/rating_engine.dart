@@ -114,13 +114,9 @@ class CouncilRatingRecord {
 class _MutableRatingAcc {
   double rating;
   double peakRating;
-  int matchesCounted;
+  int matchesCounted = 0;
 
-  _MutableRatingAcc({
-    this.rating = 0.0,
-    this.peakRating = 0.0,
-    this.matchesCounted = 0,
-  });
+  _MutableRatingAcc({this.rating = 0.0, this.peakRating = 0.0});
 
   void recordPeak(double val) {
     if (val > peakRating) peakRating = val;

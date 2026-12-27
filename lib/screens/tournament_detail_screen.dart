@@ -114,8 +114,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       if (_tabController.index == 4) {
         _reloadTournamentStats();
       }
-    } catch (e, st) {
-      debugPrint('TournamentDetailScreen._loadAll error: $e\n$st');
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Load error: $e')));
@@ -864,6 +863,7 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
         ],
       ),
     );
+    Future<void>.delayed(const Duration(milliseconds: 350), controller.dispose);
 
     if (created == true) {
       await _loadAll();
@@ -1999,9 +1999,6 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
     );
   }
 
-  // ===========================================================================
-  // TAB 4: POINTS TABLE (Ungrouped OR Multi-Group)
-  // ===========================================================================
   // ===========================================================================
   // TAB 4: POINTS TABLE (Ungrouped OR Multi-Group + Top-3 Podium)
   // ===========================================================================

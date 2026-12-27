@@ -486,7 +486,12 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      Future<void>.delayed(
+        const Duration(milliseconds: 350),
+        nameController.dispose,
+      );
+    });
   }
 
   Widget _buildYearBar() {

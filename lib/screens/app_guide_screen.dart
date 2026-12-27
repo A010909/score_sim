@@ -636,7 +636,7 @@ class _AppGuideScreenState extends State<AppGuideScreen>
           children: [
             _buildRuleBullet(
               'Everything in One File',
-              'Exporting from the Home Page bundles your entire SQLite database (all councils, teams, global player IDs, ongoing & finished matches, full ball-by-ball commentary logs, worm/Manhattan charts, ratings, and awards) PLUS every custom logo, player photo, and tournament banner into a single .scoresim file.',
+              'Exporting from the Home Page bundles your entire SQLite database (all councils, teams, global player IDs, ongoing & finished matches, full ball-by-ball logs, worm/Manhattan charts, ratings, and awards) PLUS every custom logo, player photo, and tournament banner into a single .scoresim file.',
             ),
             _buildRuleBullet(
               'Uninstall & Device-Switch Safe',

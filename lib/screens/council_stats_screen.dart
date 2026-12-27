@@ -55,8 +55,7 @@ class _CouncilStatsScreenState extends State<CouncilStatsScreen> {
       _availableYears = years;
       _councilTeams = teams;
       await _loadLeaderboards();
-    } catch (e, st) {
-      debugPrint('CouncilStatsScreen._initScreen error: $e\n$st');
+    } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
   }
@@ -83,8 +82,7 @@ class _CouncilStatsScreenState extends State<CouncilStatsScreen> {
 
       if (!mounted) return;
       setState(() => _leaderboards = boards);
-    } catch (e, st) {
-      debugPrint('CouncilStatsScreen._loadLeaderboards error: $e\n$st');
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Failed to load stats: $e')));

@@ -49,3 +49,6 @@ app.*.map.json
 
 #tool folder
 tool/
+
+android/key.properties
+*.jks
