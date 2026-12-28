@@ -121,6 +121,7 @@ class BowlerLine {
   final String name;
   final bool isCaptain;
   final bool isWk;
+  PlayerRole role;
 
   int balls;
   int maidens;
@@ -137,6 +138,7 @@ class BowlerLine {
     required this.name,
     this.isCaptain = false,
     this.isWk = false,
+    this.role = PlayerRole.bowler,
     this.balls = 0,
     this.maidens = 0,
     this.runsConceded = 0,
@@ -156,6 +158,7 @@ class BowlerLine {
     'name': name,
     'isCaptain': isCaptain,
     'isWk': isWk,
+    'role': role.name,
     'balls': balls,
     'maidens': maidens,
     'runsConceded': runsConceded,
@@ -172,6 +175,7 @@ class BowlerLine {
     name: m['name'] as String,
     isCaptain: m['isCaptain'] as bool? ?? false,
     isWk: m['isWk'] as bool? ?? false,
+    role: PlayerRole.fromString(m['role' as String?] ?? 'bowler'),
     balls: m['balls'] as int? ?? 0,
     maidens: m['maidens'] as int? ?? 0,
     runsConceded: m['runsConceded'] as int? ?? 0,
@@ -706,6 +710,7 @@ class LiveMatchController {
               name: tp.player.name,
               isCaptain: tp.isCaptain,
               isWk: tp.isWicketKeeper,
+              role: tp.player.role,
             ),
           )
           .toList(),
@@ -785,7 +790,7 @@ class LiveMatchController {
   List<BowlerLine> get availableBowlers {
     final inn = currentInnings;
     final maxOvers = inn.maxOversPerBowler;
-    final list = inn.bowlers.where((b) {
+    final eligible = inn.bowlers.where((b) {
       if (b.playerId == inn.lastOverBowlerId) return false;
       if (maxOvers != null && (b.balls ~/ 6) >= maxOvers) return false;
       if (inn.isSuperOver && superOverUsedBowlerIds.contains(b.playerId)) {
@@ -794,12 +799,37 @@ class LiveMatchController {
       return true;
     }).toList();
 
-    if (list.isEmpty) {
-      return inn.bowlers
-          .where((b) => b.playerId != inn.lastOverBowlerId)
-          .toList();
+    // Hide specialist batsmen & WK-batsmen; only fall back if bowler/all-rounder pool is empty
+    final bowlersOnly = eligible
+        .where(
+          (b) => b.role == PlayerRole.bowler || b.role == PlayerRole.allRounder,
+        )
+        .toList();
+
+    if (bowlersOnly.isNotEmpty) return bowlersOnly;
+    if (eligible.isNotEmpty) return eligible;
+
+    return inn.bowlers
+        .where((b) => b.playerId != inn.lastOverBowlerId)
+        .toList();
+  }
+
+  /// Syncs playing roles onto resumed pre-v1.0.1 live matches.
+  void syncBowlerRoles({
+    required List<TeamPlayer> teamAXI,
+    required List<TeamPlayer> teamBXI,
+  }) {
+    final roleById = <int, PlayerRole>{};
+    for (final tp in [...teamAXI, ...teamBXI]) {
+      final pid = tp.player.id;
+      if (pid != null) roleById[pid] = tp.player.role;
     }
-    return list;
+    for (final inn in innings) {
+      for (final bw in inn.bowlers) {
+        final r = roleById[bw.playerId];
+        if (r != null) bw.role = r;
+      }
+    }
   }
 
   void selectOpeners(int strikerId, int nonStrikerId) {

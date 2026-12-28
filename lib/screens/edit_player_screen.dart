@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+
 import '../engine/media_storage.dart';
 import '../database/database_helper.dart';
 import '../models/player.dart';
@@ -136,7 +137,9 @@ class _EditPlayerScreenState extends State<EditPlayerScreen> {
                   decoration: BoxDecoration(
                     color: AppColors.surfaceElevated,
                     shape: BoxShape.circle,
-                    border: Border.all(color: AppColors.gold, width: 1.5),
+                    border: hasFile
+                        ? null
+                        : Border.all(color: AppColors.gold, width: 1.5),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: hasFile
@@ -212,7 +215,7 @@ class _EditPlayerScreenState extends State<EditPlayerScreen> {
             const SizedBox(height: 18),
 
             const Text(
-              'Batting Style (Wheel Engine)',
+              'Batting Style',
               style: TextStyle(
                 color: AppColors.textMuted,
                 fontSize: 13,
@@ -229,7 +232,7 @@ class _EditPlayerScreenState extends State<EditPlayerScreen> {
                   border: Border.all(color: AppColors.goldBorder),
                 ),
                 child: const Text(
-                  'Locked to Bowler (uses Bowlers Batting wheel)',
+                  'Bowlers doesnt have batting style',
                   style: TextStyle(color: AppColors.gold, fontSize: 13),
                 ),
               )

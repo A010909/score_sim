@@ -1165,7 +1165,9 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen>
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         shape: BoxShape.circle,
-        border: Border.all(color: borderColor, width: 1.5),
+        border: (!hasFile || borderColor == AppColors.danger)
+            ? Border.all(color: borderColor, width: 1.5)
+            : null,
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,

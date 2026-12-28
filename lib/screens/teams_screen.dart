@@ -102,7 +102,9 @@ class _TeamsScreenState extends State<TeamsScreen> {
                         decoration: BoxDecoration(
                           color: AppColors.surfaceElevated,
                           shape: BoxShape.circle,
-                          border: Border.all(color: AppColors.gold, width: 1.5),
+                          border: pickedLogoPath != null
+                              ? null
+                              : Border.all(color: AppColors.gold, width: 1.5),
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: pickedLogoPath != null
@@ -267,10 +269,11 @@ class _TeamsScreenState extends State<TeamsScreen> {
                 decoration: BoxDecoration(
                   color: AppColors.surface,
                   shape: BoxShape.circle,
-                  border: Border.all(
-                    color: _isRemoveMode ? AppColors.danger : AppColors.gold,
-                    width: 1.8,
-                  ),
+                  border: _isRemoveMode
+                      ? Border.all(color: AppColors.danger, width: 1.8)
+                      : (hasFile
+                            ? null
+                            : Border.all(color: AppColors.gold, width: 1.8)),
                 ),
                 clipBehavior: Clip.antiAlias,
                 alignment: Alignment.center,

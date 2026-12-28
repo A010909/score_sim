@@ -111,7 +111,7 @@ class _CouncilInfoScreenState extends State<CouncilInfoScreen>
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.gold, width: 1.5),
+        border: hasFile ? null : Border.all(color: AppColors.gold, width: 1.5),
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,
@@ -147,7 +147,7 @@ class _CouncilInfoScreenState extends State<CouncilInfoScreen>
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         shape: BoxShape.circle,
-        border: Border.all(color: AppColors.gold, width: 1.4),
+        border: hasFile ? null : Border.all(color: AppColors.gold, width: 1.4),
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,
@@ -174,9 +174,17 @@ class _CouncilInfoScreenState extends State<CouncilInfoScreen>
   // ===========================================================================
   Widget _buildOverviewTab() {
     final b = _bundle;
-    final counters = <_CounterTile>[
+    final topRowCounters = <_CounterTile>[
       _CounterTile('Teams', '${b.totalTeams}', Icons.groups_outlined),
       _CounterTile('Players', '${b.totalPlayers}', Icons.person_outline),
+      _CounterTile(
+        'Matches',
+        '${b.totalMatches}',
+        Icons.sports_cricket_outlined,
+        accent: b.totalMatches > 0,
+      ),
+    ];
+    final bottomRowCounters = <_CounterTile>[
       _CounterTile(
         'Tournaments',
         '${b.completedTournaments}',
@@ -184,30 +192,61 @@ class _CouncilInfoScreenState extends State<CouncilInfoScreen>
         accent: b.completedTournaments > 0,
       ),
       _CounterTile(
-        'Matches',
-        '${b.totalMatches}',
-        Icons.sports_cricket_outlined,
-        accent: b.totalMatches > 0,
-      ),
-      _CounterTile('Total Runs', '${b.totalRuns}', Icons.bar_chart_rounded),
-      _CounterTile(
-        'Total Wickets',
-        '${b.totalWickets}',
-        Icons.sports_baseball_outlined,
-      ),
-      _CounterTile(
-        'Total Sixes',
-        '${b.totalSixes}',
-        Icons.local_fire_department,
-      ),
-      _CounterTile('Total Fours', '${b.totalFours}', Icons.flash_on_outlined),
-      _CounterTile(
         'HOF Honors',
         '${b.totalAwards}',
         Icons.workspace_premium_outlined,
         accent: b.totalAwards > 0,
       ),
     ];
+
+    Widget buildCounterTile(_CounterTile item) {
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceElevated,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: item.accent
+                  ? AppColors.gold.withValues(alpha: 0.65)
+                  : AppColors.goldBorder.withValues(alpha: 0.45),
+            ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                item.icon,
+                size: 16,
+                color: item.accent ? AppColors.gold : AppColors.champagne,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                item.value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: item.accent ? AppColors.gold : AppColors.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                item.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
@@ -290,67 +329,22 @@ class _CouncilInfoScreenState extends State<CouncilInfoScreen>
                 ),
               ),
               const SizedBox(height: 12),
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: counters.length,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  childAspectRatio: 1.18,
-                  crossAxisSpacing: 8,
-                  mainAxisSpacing: 8,
-                ),
-                itemBuilder: (context, index) {
-                  final item = counters[index];
-                  return Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceElevated,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: item.accent
-                            ? AppColors.gold.withValues(alpha: 0.65)
-                            : AppColors.goldBorder.withValues(alpha: 0.45),
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          item.icon,
-                          size: 16,
-                          color: item.accent
-                              ? AppColors.gold
-                              : AppColors.champagne,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          item.value,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: item.accent
-                                ? AppColors.gold
-                                : AppColors.textPrimary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          item.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.textMuted,
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
+              Row(
+                children: [
+                  buildCounterTile(topRowCounters[0]),
+                  const SizedBox(width: 8),
+                  buildCounterTile(topRowCounters[1]),
+                  const SizedBox(width: 8),
+                  buildCounterTile(topRowCounters[2]),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  buildCounterTile(bottomRowCounters[0]),
+                  const SizedBox(width: 8),
+                  buildCounterTile(bottomRowCounters[1]),
+                ],
               ),
             ],
           ),

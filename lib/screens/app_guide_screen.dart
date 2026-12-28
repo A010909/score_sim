@@ -231,15 +231,11 @@ class _AppGuideScreenState extends State<AppGuideScreen>
           children: [
             _buildRuleBullet(
               '100% Offline Cricket Universe',
-              'Everything runs locally on your phone with SQLite—no internet, no accounts, and zero external servers. Build multiple governing boards (Councils), franchises, national teams, and multi-year histories.',
+              'Everything runs locally on your phone. No internet or any accounts needed. Build multiple governing boards (Councils), franchises, teams, tournamnets and multi-year histories cloning real life cricket.',
             ),
             _buildRuleBullet(
               'Councils',
-              'Top-level cricket boards (e.g., ICC, BCCI, Domestic League). Each Council owns its own Teams, Tournaments, Rankings, Records Wall, and Hall of Fame.',
-            ),
-            _buildRuleBullet(
-              'Competitions vs. Seasons',
-              'Creating a tournament with an existing name (e.g., "APL") automatically links it to that permanent Competition brand and increments its Season Number (Season 1, Season 2, ...).',
+              'Clones Top-level cricket boards (e.g., ICC, BCCI, Domestic boards). Each Council owns its own Teams, Tournaments, Rankings, Records Wall, and Hall of Fame.',
             ),
           ],
         ),
@@ -250,10 +246,6 @@ class _AppGuideScreenState extends State<AppGuideScreen>
             _buildRuleBullet(
               'One Player, Multiple Teams',
               'Every player gets a unique Global Player ID (#1, #2, ...). You can link the exact same player into multiple teams across different councils using "Add by ID" so their Global Career Profile tracks everything in one place.',
-            ),
-            _buildRuleBullet(
-              'Team-Scoped Roles',
-              'Captain (C), Vice-Captain (VC), and Wicket-Keeper (WK) badges are scoped per team and can be overridden on match day.',
             ),
             _buildRuleBullet(
               'Safe Removal vs. Permanent Delete',
@@ -291,24 +283,6 @@ class _AppGuideScreenState extends State<AppGuideScreen>
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
       children: [
         _buildSectionCard(
-          title: 'Pre-Match & Playing XI Rules',
-          icon: Icons.sports_cricket,
-          children: [
-            _buildRuleBullet(
-              'Strict 11-Player Rule',
-              'Both teams must select exactly 11 players in their Playing XI before a match can start. You can save incomplete matchups as Scheduled Fixtures and finalize squads later.',
-            ),
-            _buildRuleBullet(
-              'Points Table vs. Other Matches',
-              'Matches created under a Group or League count toward the Points Table and NRR. Knockouts, Qualifiers, Semi Finals, Finals, and Series matches feed player/team stats & ratings without altering group standings.',
-            ),
-            _buildRuleBullet(
-              'Auto-Save & Mid-Match Resume',
-              'Every ball, bowler change, and undo step is immediately saved to SQLite. You can close the app mid-over and resume the exact ball later.',
-            ),
-          ],
-        ),
-        _buildSectionCard(
           title: 'The 5 Probability Wheels (Auto-Switching)',
           icon: Icons.track_changes_rounded,
           children: [
@@ -322,7 +296,7 @@ class _AppGuideScreenState extends State<AppGuideScreen>
             ),
             _buildRuleBullet(
               '3. Bowlers Batting Wheel',
-              'Pure bowlers stay locked to this realistic lower-order wheel (higher dot/out/single rates, rare boundaries)—even during death overs or Super Overs.',
+              'Pure bowlers stay locked to this realistic lower-order wheel (higher dot/out/single rates, rare boundaries), even during death overs or Super Overs.',
             ),
             _buildRuleBullet(
               '4. Out Wheel',
@@ -388,13 +362,13 @@ class _AppGuideScreenState extends State<AppGuideScreen>
           ],
         ),
         _buildSectionCard(
-          title: 'Exact ICC Net Run Rate (NRR) Math',
+          title: 'Exact Net Run Rate (NRR) Math',
           icon: Icons.calculate_outlined,
           children: [
             _buildFormulaBox(
-              'ICC NRR Formula',
+              'NRR Formula',
               'NRR = (Total Runs Scored ÷ Effective Overs Faced) − (Total Runs Conceded ÷ Effective Overs Bowled)',
-              note: 'Calculated strictly across finalized main-match innings (is_super_over = 0).',
+              note: 'Calculated strictly after a match is completed.',
             ),
             _buildRuleBullet(
               'All-Out Full-Quota Rule',
@@ -556,8 +530,8 @@ class _AppGuideScreenState extends State<AppGuideScreen>
               'Only Completed and Abandoned matches feed official stats. Ongoing live matches never pollute career or council leaderboards until finalized.',
             ),
             _buildRuleBullet(
-              '58 Swipeable Leaderboards',
-              '36 Player tabs (Batting, Bowling, Fielding, Impact & Rankings) + 22 Team tabs (Results, Team Batting, Bowling & Victory Margins), capped at Top 100 with Gold/Silver/Bronze podium cards and a 1-tap ≡ Jump Menu.',
+              'Swipeable Leaderboards',
+              'Player tabs (Batting, Bowling, Fielding, Impact & Rankings) + Team tabs (Results, Team Batting, Bowling & Victory Margins), capped at Top 100 with Gold/Silver/Bronze podium cards and a 1-tap ≡ Jump Menu.',
             ),
             _buildRuleBullet(
               'Player Profile, Insights & Compare',
@@ -578,7 +552,7 @@ class _AppGuideScreenState extends State<AppGuideScreen>
                 'Batting Average (Council All-Time)',
                 '≥ 5 Inn & ≥ 3 Dismissals',
               ],
-              ['Batting SR & Boundary % (Tour / Year)', '≥ 20 Balls Faced'],
+              ['Batting SR (Tour / Year)', '≥ 20 Balls Faced'],
               [
                 'Batting SR & Boundary % (Council All-Time)',
                 '≥ 60 Balls Faced',

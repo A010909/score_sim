@@ -417,10 +417,12 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
                             decoration: BoxDecoration(
                               color: AppColors.surfaceElevated,
                               shape: BoxShape.circle,
-                              border: Border.all(
-                                color: AppColors.gold,
-                                width: 1.5,
-                              ),
+                              border: pickedPhotoPath != null
+                                  ? null
+                                  : Border.all(
+                                      color: AppColors.gold,
+                                      width: 1.5,
+                                    ),
                             ),
                             clipBehavior: Clip.antiAlias,
                             child: pickedPhotoPath != null
@@ -1631,7 +1633,9 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         shape: BoxShape.circle,
-        border: Border.all(color: AppColors.goldBorder, width: 1.2),
+        border: hasFile
+            ? null
+            : Border.all(color: AppColors.goldBorder, width: 1.2),
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,
@@ -2278,7 +2282,7 @@ class _TeamDetailScreenState extends State<TeamDetailScreen> {
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         shape: BoxShape.circle,
-        border: Border.all(color: AppColors.gold, width: 1.8),
+        border: hasFile ? null : Border.all(color: AppColors.gold, width: 1.8),
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,

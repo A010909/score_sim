@@ -98,7 +98,7 @@ class _CouncilDashboardScreenState extends State<CouncilDashboardScreen> {
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.gold, width: 1.2),
+        border: hasFile ? null : Border.all(color: AppColors.gold, width: 1.2),
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,

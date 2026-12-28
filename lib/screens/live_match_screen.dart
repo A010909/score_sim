@@ -179,6 +179,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
     LiveMatchController ctrl;
     if (savedJson != null && savedJson.isNotEmpty) {
       ctrl = LiveMatchController.fromJsonString(savedJson);
+      ctrl.syncBowlerRoles(teamAXI: teamAXI, teamBXI: teamBXI);
     } else {
       ctrl = LiveMatchController.startNew(
         match: match,
@@ -2963,7 +2964,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         shape: BoxShape.circle,
-        border: Border.all(color: AppColors.gold, width: 1.5),
+        border: hasFile ? null : Border.all(color: AppColors.gold, width: 1.5),
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,

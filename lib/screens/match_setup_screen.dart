@@ -594,7 +594,7 @@ class _MatchSetupScreenState extends State<MatchSetupScreen> {
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         shape: BoxShape.circle,
-        border: Border.all(color: AppColors.gold, width: 1.8),
+        border: hasLogo ? null : Border.all(color: AppColors.gold, width: 1.8),
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,

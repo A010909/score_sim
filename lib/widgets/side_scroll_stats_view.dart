@@ -277,7 +277,7 @@ class _SideScrollStatsViewState extends State<SideScrollStatsView> {
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         shape: BoxShape.circle,
-        border: Border.all(color: borderColor, width: 1.5),
+        border: hasFile ? null : Border.all(color: borderColor, width: 1.5),
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,

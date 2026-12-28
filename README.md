@@ -7,7 +7,7 @@ Score Sim is a realistic cricket simulator that brings detailed stats and ball b
 
 **[Download Latest Release (Android APK)](https://github.com/A010909/score_sim/releases/latest)**
 
-> **How to install:** Download `ScoreSim-v1.0.0.apk` from the latest release, tap the file on your Android phone, and allow "Install unknown apps" if prompted.
+> **How to install:** Download `ScoreSim-v1.0.1.apk` from the latest release, tap the file on your Android phone, and allow "Install unknown apps" if prompted.
 
 ## Features
 

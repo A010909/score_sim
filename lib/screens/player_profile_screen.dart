@@ -595,42 +595,76 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
                   height: 1,
                 ),
                 const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: visibleRatings.expand((snap) {
-                    final pills = <Widget>[];
-                    final prefix = '${snap.format.label} ';
-                    if (snap.batRating > 0) {
-                      pills.add(
-                        _buildRatingPill(
-                          '${prefix}BAT',
-                          snap.batRating.toStringAsFixed(0),
-                          'Peak ${snap.batPeak.toStringAsFixed(0)}',
-                        ),
-                      );
-                    }
-                    if (snap.bowlRating > 0) {
-                      pills.add(
-                        _buildRatingPill(
-                          '${prefix}BOWL',
-                          snap.bowlRating.toStringAsFixed(0),
-                          'Peak ${snap.bowlPeak.toStringAsFixed(0)}',
-                        ),
-                      );
-                    }
-                    if (snap.arRating > 0) {
-                      pills.add(
-                        _buildRatingPill(
-                          '${prefix}AR',
-                          snap.arRating.toStringAsFixed(0),
-                          'Peak ${snap.arPeak.toStringAsFixed(0)}',
-                        ),
-                      );
-                    }
-                    return pills;
-                  }).toList(),
-                ),
+                ...() {
+                  final Map<int, List<PlayerRatingSnapshot>> byCouncil = {};
+                  for (final snap in visibleRatings) {
+                    byCouncil.putIfAbsent(snap.councilId, () => []).add(snap);
+                  }
+                  final entries = byCouncil.entries.toList();
+                  return entries.asMap().entries.map((mapEntry) {
+                    final idx = mapEntry.key;
+                    final snaps = mapEntry.value.value;
+                    final councilName = snaps.first.councilName;
+                    return Padding(
+                      padding: EdgeInsets.only(top: idx == 0 ? 0 : 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (councilName.isNotEmpty) ...[
+                            Text(
+                              councilName.toUpperCase(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppColors.champagne,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.8,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                          ],
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: snaps.expand((snap) {
+                              final pills = <Widget>[];
+                              final prefix = '${snap.format.label} ';
+                              if (snap.batRating > 0) {
+                                pills.add(
+                                  _buildRatingPill(
+                                    '${prefix}BAT',
+                                    snap.batRating.toStringAsFixed(0),
+                                    'Peak ${snap.batPeak.toStringAsFixed(0)}',
+                                  ),
+                                );
+                              }
+                              if (snap.bowlRating > 0) {
+                                pills.add(
+                                  _buildRatingPill(
+                                    '${prefix}BOWL',
+                                    snap.bowlRating.toStringAsFixed(0),
+                                    'Peak ${snap.bowlPeak.toStringAsFixed(0)}',
+                                  ),
+                                );
+                              }
+                              if (snap.arRating > 0) {
+                                pills.add(
+                                  _buildRatingPill(
+                                    '${prefix}AR',
+                                    snap.arRating.toStringAsFixed(0),
+                                    'Peak ${snap.arPeak.toStringAsFixed(0)}',
+                                  ),
+                                );
+                              }
+                              return pills;
+                            }).toList(),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList();
+                }(),
               ],
             ],
           ),

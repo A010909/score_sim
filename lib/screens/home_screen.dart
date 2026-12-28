@@ -70,7 +70,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Icon(Icons.backup_outlined, color: AppColors.gold, size: 24),
                   SizedBox(width: 10),
                   Text(
-                    'Full Universe Backup',
+                    'Complete Backup',
                     style: TextStyle(
                       color: AppColors.gold,
                       fontSize: 19,
@@ -98,7 +98,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       },
                 icon: const Icon(Icons.upload_file_rounded),
                 label: const Text(
-                  'Export Full Backup (.scoresim)',
+                  'Export Complete Backup (.scoresim)',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
                 style: ElevatedButton.styleFrom(
@@ -164,7 +164,7 @@ class _HomeScreenState extends State<HomeScreen> {
             '• Active Year: ${result.activeYear}\n'
             '• Councils: ${result.councilsCount}\n'
             '• Global Players: ${result.playersCount}\n'
-            '• Matches (incl. ball-by-ball): ${result.matchesCount}\n'
+            '• Matches : ${result.matchesCount}\n'
             '• Embedded Logos & Photos: ${result.mediaCount}',
             style: const TextStyle(height: 1.45),
           ),
@@ -199,7 +199,7 @@ class _HomeScreenState extends State<HomeScreen> {
           style: TextStyle(color: AppColors.gold),
         ),
         content: const Text(
-          'Importing a .scoresim backup will replace ALL current data in the app with the selected backup (councils, teams, players, matches, ball-by-ball history, ratings, awards, and images).\n\nTip: Export a backup of your current universe first if you want to keep it.',
+          'Importing a .scoresim backup will replace ALL current data in the app with the selected backup.\n\nTip: Export a backup of your current universe first if you want to keep it.',
           style: TextStyle(height: 1.4),
         ),
         actions: [
@@ -245,7 +245,7 @@ class _HomeScreenState extends State<HomeScreen> {
             '• Councils: ${result.councilsCount}\n'
             '• Teams: ${result.teamsCount}\n'
             '• Global Players: ${result.playersCount}\n'
-            '• Matches (with ball-by-ball): ${result.matchesCount}\n'
+            '• Matches : ${result.matchesCount}\n'
             '• Hall of Fame Honors: ${result.awardsCount}\n'
             '• Logos & Photos Relinked: ${result.mediaRestoredCount}',
             style: const TextStyle(height: 1.45),
@@ -409,7 +409,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         decoration: BoxDecoration(
                           color: AppColors.surfaceElevated,
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: AppColors.gold),
+                          border: pickedLogoPath != null
+                              ? null
+                              : Border.all(color: AppColors.gold),
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: pickedLogoPath != null
@@ -666,7 +668,7 @@ class _HomeScreenState extends State<HomeScreen> {
       height: size,
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
-        border: Border.all(color: AppColors.gold, width: 1.2),
+        border: hasFile ? null : Border.all(color: AppColors.gold, width: 1.2),
         borderRadius: BorderRadius.circular(12),
       ),
       clipBehavior: Clip.antiAlias,

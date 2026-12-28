@@ -100,7 +100,9 @@ class AwardPlaqueCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppColors.surfaceElevated,
           shape: BoxShape.circle,
-          border: Border.all(color: accent.withValues(alpha: 0.6), width: 1.5),
+          border: hasLogo
+              ? null
+              : Border.all(color: accent.withValues(alpha: 0.6), width: 1.5),
         ),
         clipBehavior: Clip.antiAlias,
         alignment: Alignment.center,

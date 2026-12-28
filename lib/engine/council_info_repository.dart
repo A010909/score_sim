@@ -53,10 +53,6 @@ class CouncilInfoBundle {
   final int completedTournaments;
   final int ongoingTournaments;
   final int totalMatches;
-  final int totalRuns;
-  final int totalWickets;
-  final int totalSixes;
-  final int totalFours;
   final int totalAwards;
 
   final List<CouncilChampionRollItem> championsRoll;
@@ -74,10 +70,6 @@ class CouncilInfoBundle {
     this.completedTournaments = 0,
     this.ongoingTournaments = 0,
     this.totalMatches = 0,
-    this.totalRuns = 0,
-    this.totalWickets = 0,
-    this.totalSixes = 0,
-    this.totalFours = 0,
     this.totalAwards = 0,
     this.championsRoll = const [],
     this.teamRecords = const [],
@@ -168,39 +160,6 @@ class CouncilInfoRepository {
       [councilId],
     );
     final totalMatches = (matchCountRows.first['cnt'] as num?)?.toInt() ?? 0;
-
-    final innAggRows = await db.rawQuery(
-      '''
-      SELECT COALESCE(SUM(mi.runs), 0) AS total_runs,
-             COALESCE(SUM(mi.wickets), 0) AS total_wkts
-      FROM match_innings mi
-      INNER JOIN matches m ON mi.match_id = m.id
-      INNER JOIN tournament_editions te ON m.edition_id = te.id
-      INNER JOIN competitions c ON te.competition_id = c.id
-      WHERE c.council_id = ?
-        AND m.status IN ('completed', 'abandoned')
-        AND mi.is_super_over = 0
-    ''',
-      [councilId],
-    );
-    final totalRuns = (innAggRows.first['total_runs'] as num?)?.toInt() ?? 0;
-    final totalWickets = (innAggRows.first['total_wkts'] as num?)?.toInt() ?? 0;
-
-    final bdryRows = await db.rawQuery(
-      '''
-      SELECT COALESCE(SUM(mps.sixes), 0) AS total_sixes,
-             COALESCE(SUM(mps.fours), 0) AS total_fours
-      FROM match_player_stats mps
-      INNER JOIN matches m ON mps.match_id = m.id
-      INNER JOIN tournament_editions te ON m.edition_id = te.id
-      INNER JOIN competitions c ON te.competition_id = c.id
-      WHERE c.council_id = ?
-        AND m.status IN ('completed', 'abandoned')
-    ''',
-      [councilId],
-    );
-    final totalSixes = (bdryRows.first['total_sixes'] as num?)?.toInt() ?? 0;
-    final totalFours = (bdryRows.first['total_fours'] as num?)?.toInt() ?? 0;
 
     final awardCountRows = await db.rawQuery(
       'SELECT COUNT(*) AS cnt FROM awards WHERE council_id = ?',
@@ -1035,10 +994,6 @@ class CouncilInfoRepository {
       completedTournaments: completedTournaments,
       ongoingTournaments: ongoingTournaments,
       totalMatches: totalMatches,
-      totalRuns: totalRuns,
-      totalWickets: totalWickets,
-      totalSixes: totalSixes,
-      totalFours: totalFours,
       totalAwards: totalAwards,
       championsRoll: championsRoll,
       teamRecords: teamRecords,

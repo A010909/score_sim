@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+
 import '../engine/media_storage.dart';
 import '../database/database_helper.dart';
 import '../models/team.dart';
@@ -120,7 +121,9 @@ class _TeamSettingsScreenState extends State<TeamSettingsScreen> {
                   decoration: BoxDecoration(
                     color: AppColors.surfaceElevated,
                     shape: BoxShape.circle,
-                    border: Border.all(color: AppColors.gold, width: 1.5),
+                    border: hasFile
+                        ? null
+                        : Border.all(color: AppColors.gold, width: 1.5),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: hasFile

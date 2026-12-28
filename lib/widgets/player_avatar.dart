@@ -26,7 +26,7 @@ class PlayerAvatar extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         shape: BoxShape.circle,
-        border: Border.all(color: AppColors.gold, width: 1.4),
+        border: hasFile ? null : Border.all(color: AppColors.gold, width: 1.4),
       ),
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,

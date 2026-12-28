@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../engine/media_storage.dart';
 import '../database/database_helper.dart';
 import '../models/council.dart';
@@ -109,7 +110,7 @@ class _CouncilSettingsScreenState extends State<CouncilSettingsScreen> {
                   decoration: BoxDecoration(
                     color: AppColors.surfaceElevated,
                     borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: AppColors.gold),
+                    border: hasFile ? null : Border.all(color: AppColors.gold),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: hasFile

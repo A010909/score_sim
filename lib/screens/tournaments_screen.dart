@@ -177,7 +177,9 @@ class _TournamentsScreenState extends State<TournamentsScreen> {
                         decoration: BoxDecoration(
                           color: AppColors.surfaceElevated,
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: AppColors.goldBorder),
+                          border: pickedImagePath != null
+                              ? null
+                              : Border.all(color: AppColors.goldBorder),
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: pickedImagePath != null

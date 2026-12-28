@@ -325,7 +325,7 @@ class _TournamentSettingsScreenState extends State<TournamentSettingsScreen> {
                   decoration: BoxDecoration(
                     color: AppColors.surfaceElevated,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppColors.gold),
+                    border: hasImage ? null : Border.all(color: AppColors.gold),
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: hasImage
