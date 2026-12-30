@@ -327,6 +327,58 @@ class BallEvent {
   );
 }
 
+class FallOfWicketEntry {
+  final int wicketNumber;
+  final int score;
+  final int batterId;
+  final String batterName;
+  final String overNotation;
+
+  const FallOfWicketEntry({
+    required this.wicketNumber,
+    required this.score,
+    required this.batterId,
+    required this.batterName,
+    required this.overNotation,
+  });
+}
+
+class OverBatterSnapshot {
+  final String name;
+  final int runs;
+  final int balls;
+
+  const OverBatterSnapshot({
+    required this.name,
+    required this.runs,
+    required this.balls,
+  });
+
+  String get formatted => '$runs($balls)';
+}
+
+class OverSummarySnapshot {
+  final int overNumber;
+  final List<BallEvent> balls;
+  final int overRuns;
+  final int scoreAfter;
+  final int wicketsAfter;
+  final String bowlerName;
+  final String bowlerFigures; // e.g. 2.0-0-15-1
+  final List<OverBatterSnapshot> battersAtCrease;
+
+  const OverSummarySnapshot({
+    required this.overNumber,
+    required this.balls,
+    required this.overRuns,
+    required this.scoreAfter,
+    required this.wicketsAfter,
+    required this.bowlerName,
+    required this.bowlerFigures,
+    required this.battersAtCrease,
+  });
+}
+
 class InningsState {
   final int inningsNumber;
   final bool isSuperOver;
@@ -435,6 +487,167 @@ class InningsState {
   String bowlerNameById(int playerId) =>
       _firstOrNull(bowlers.where((b) => b.playerId == playerId))?.name ??
       'Bowler';
+
+  /// Top batters for post-match summary & PDF (sorted by runs, not-out, strike rate).
+  List<BatterLine> topBatters({int limit = 3}) {
+    final list = batters.where((b) => b.didBat).toList()
+      ..sort((a, b) {
+        final rCmp = b.runs.compareTo(a.runs);
+        if (rCmp != 0) return rCmp;
+        if (a.isOut != b.isOut) return a.isOut ? 1 : -1;
+        return a.balls.compareTo(b.balls);
+      });
+    return list.take(limit).toList();
+  }
+
+  /// Top bowlers for post-match summary & PDF (sorted by wickets, runs conceded, balls).
+  List<BowlerLine> topBowlers({int limit = 3}) {
+    final list = bowlers.where((b) => b.balls > 0).toList()
+      ..sort((a, b) {
+        final wCmp = b.wickets.compareTo(a.wickets);
+        if (wCmp != 0) return wCmp;
+        final rCmp = a.runsConceded.compareTo(b.runsConceded);
+        if (rCmp != 0) return rCmp;
+        return a.balls.compareTo(b.balls);
+      });
+    return list.take(limit).toList();
+  }
+
+  /// Reconstructs exact Fall of Wickets from compacted `ballsLog`.
+  List<FallOfWicketEntry> buildFallOfWickets() {
+    final list = <FallOfWicketEntry>[];
+    for (final b in ballsLog) {
+      if (!b.isWicket) continue;
+      list.add(
+        FallOfWicketEntry(
+          wicketNumber: b.wicketsAfter,
+          score: b.scoreAfter,
+          batterId: b.batterId,
+          batterName: batterNameById(b.batterId),
+          overNotation: b.ballNotation,
+        ),
+      );
+    }
+    return list;
+  }
+
+  /// Builds running over-by-over snapshots (excluding run-outs from bowler wickets).
+  List<OverSummarySnapshot> buildOverSummaries() {
+    if (ballsLog.isEmpty) return const [];
+
+    final Map<int, List<BallEvent>> byOver = {};
+    for (final b in ballsLog) {
+      byOver.putIfAbsent(b.overNumber, () => []).add(b);
+    }
+    final overNums = byOver.keys.toList()..sort();
+
+    final Map<int, BatterLine> batterById = {
+      for (final b in batters) b.playerId: b,
+    };
+
+    final Map<int, int> batRuns = {};
+    final Map<int, int> batBalls = {};
+    final Map<int, int> bowlLegal = {};
+    final Map<int, int> bowlRuns = {};
+    final Map<int, int> bowlWkts = {};
+    final Map<int, int> bowlMdns = {};
+
+    final summaries = <OverSummarySnapshot>[];
+
+    for (final ov in overNums) {
+      final balls = byOver[ov]!;
+      int ovRuns = 0;
+      final Map<int, int> ovBowlerLegal = {};
+      final Map<int, int> ovBowlerRuns = {};
+
+      for (final b in balls) {
+        ovRuns += b.runsAdded;
+        bowlRuns[b.bowlerId] = (bowlRuns[b.bowlerId] ?? 0) + b.runsAdded;
+        ovBowlerRuns[b.bowlerId] =
+            (ovBowlerRuns[b.bowlerId] ?? 0) + b.runsAdded;
+
+        if (b.isLegal) {
+          batBalls[b.batterId] = (batBalls[b.batterId] ?? 0) + 1;
+          batRuns[b.batterId] = (batRuns[b.batterId] ?? 0) + b.runsAdded;
+          bowlLegal[b.bowlerId] = (bowlLegal[b.bowlerId] ?? 0) + 1;
+          ovBowlerLegal[b.bowlerId] = (ovBowlerLegal[b.bowlerId] ?? 0) + 1;
+
+          if (b.isWicket) {
+            final dismissed = batterById[b.batterId];
+            if (dismissed?.dismissalType != 'run_out') {
+              bowlWkts[b.bowlerId] = (bowlWkts[b.bowlerId] ?? 0) + 1;
+            }
+          }
+        }
+      }
+
+      // Credit maiden over only if a bowler bowled all 6 legal balls for 0 runs
+      for (final entry in ovBowlerLegal.entries) {
+        if (entry.value == 6 && (ovBowlerRuns[entry.key] ?? 0) == 0) {
+          bowlMdns[entry.key] = (bowlMdns[entry.key] ?? 0) + 1;
+        }
+      }
+
+      final lastBall = balls.last;
+      final bwId = lastBall.bowlerId;
+      final bwLegal = bowlLegal[bwId] ?? 0;
+      final bwM = bowlMdns[bwId] ?? 0;
+      final bwR = bowlRuns[bwId] ?? 0;
+      final bwW = bowlWkts[bwId] ?? 0;
+      final figures = '${bwLegal ~/ 6}.${bwLegal % 6}-$bwM-$bwR-$bwW';
+
+      // Resolve the 2 batters at the crease at the end of this over
+      final targetWktNum = lastBall.wicketsAfter + 1;
+      final part =
+          _firstOrNull(
+            partnerships.where((p) => p.wicketNumber == targetWktNum),
+          ) ??
+          _firstOrNull(
+            partnerships.where((p) => p.wicketNumber == lastBall.wicketsAfter),
+          );
+
+      final creaseBatters = <OverBatterSnapshot>[];
+      if (part != null) {
+        creaseBatters.add(
+          OverBatterSnapshot(
+            name: part.batter1Name,
+            runs: batRuns[part.batter1Id] ?? 0,
+            balls: batBalls[part.batter1Id] ?? 0,
+          ),
+        );
+        creaseBatters.add(
+          OverBatterSnapshot(
+            name: part.batter2Name,
+            runs: batRuns[part.batter2Id] ?? 0,
+            balls: batBalls[part.batter2Id] ?? 0,
+          ),
+        );
+      } else {
+        creaseBatters.add(
+          OverBatterSnapshot(
+            name: batterNameById(lastBall.batterId),
+            runs: batRuns[lastBall.batterId] ?? 0,
+            balls: batBalls[lastBall.batterId] ?? 0,
+          ),
+        );
+      }
+
+      summaries.add(
+        OverSummarySnapshot(
+          overNumber: ov,
+          balls: balls,
+          overRuns: ovRuns,
+          scoreAfter: lastBall.scoreAfter,
+          wicketsAfter: lastBall.wicketsAfter,
+          bowlerName: bowlerNameById(bwId),
+          bowlerFigures: figures,
+          battersAtCrease: creaseBatters,
+        ),
+      );
+    }
+
+    return summaries;
+  }
 
   PartnershipEntry? get activePartnership =>
       partnerships.isEmpty ? null : partnerships.last;

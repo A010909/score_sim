@@ -19,6 +19,7 @@ import '../wheel/wheel_models.dart';
 import '../wheel/wheel_selector.dart';
 import '../widgets/player_avatar.dart';
 import '../widgets/player_arrival_dialog.dart';
+import 'player_profile_screen.dart';
 
 class LiveMatchScreen extends StatefulWidget {
   final int matchId;
@@ -878,6 +879,10 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
 
   Widget _buildScoringTab() {
     final ctrl = _controller!;
+    if (ctrl.phase == LiveMatchPhase.completed ||
+        ctrl.phase == LiveMatchPhase.abandoned) {
+      return _buildPostMatchSummaryTab(ctrl);
+    }
     final inn = ctrl.currentInnings;
     final striker = inn.striker;
     final nonStriker = inn.nonStriker;
@@ -1276,6 +1281,421 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
     );
   }
 
+  Widget _buildPostMatchSummaryTab(LiveMatchController ctrl) {
+    final match = _match!;
+    final mainInnings = ctrl.innings.where((i) => !i.isSuperOver).toList();
+    final soInnings = ctrl.innings.where((i) => i.isSuperOver).toList();
+    final isAbandoned = ctrl.phase == LiveMatchPhase.abandoned;
+
+    final stars = ctrl.phase == LiveMatchPhase.completed
+        ? ctrl.buildSuperStars()
+        : <MatchSuperStar>[];
+    final potm = stars.isNotEmpty ? stars.first : null;
+
+    TeamPlayer? potmTeamPlayer;
+    if (potm != null) {
+      final matches = [
+        ..._teamAXI,
+        ..._teamBXI,
+      ].where((tp) => tp.player.id == potm.playerId);
+      if (matches.isNotEmpty) potmTeamPlayer = matches.first;
+    }
+
+    final winnerId = match.winnerTeamId ?? ctrl.winnerTeamId;
+    final hasWinnerTeam = !isAbandoned && winnerId != null;
+    final winnerIsA = winnerId == match.teamAId;
+    final winnerLogo = hasWinnerTeam
+        ? (winnerIsA ? match.teamALogoPath : match.teamBLogoPath)
+        : null;
+    final winnerShort = hasWinnerTeam
+        ? (winnerIsA ? match.teamAShortName : match.teamBShortName)
+        : '';
+
+    Widget buildInningsBlock(InningsState inn) {
+      final wonToss = match.tossWinnerId == inn.battingTeamId;
+      final topBat = inn.topBatters(limit: 3);
+      final topBowl = inn.topBowlers(limit: 3);
+      final rowCount = math.max(topBat.length, topBowl.length);
+
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Team Header + Toss Badge + Score
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    inn.battingTeamName.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.gold,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+                if (wonToss) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: AppColors.gold.withValues(alpha: 0.18),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: AppColors.goldBorder),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      'T',
+                      style: TextStyle(
+                        color: AppColors.gold,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 10),
+                Text(
+                  '${inn.runs}-${inn.wickets} (${inn.oversText})',
+                  style: const TextStyle(
+                    color: AppColors.gold,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (rowCount == 0)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  'No deliveries recorded in this innings.',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+              )
+            else
+              ...List.generate(rowCount, (idx) {
+                final bat = idx < topBat.length ? topBat[idx] : null;
+                final bowl = idx < topBowl.length ? topBowl[idx] : null;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(
+                    children: [
+                      // Left: Top Batter
+                      Expanded(
+                        child: bat == null
+                            ? const SizedBox()
+                            : Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      bat.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '${bat.runs}${bat.isOut ? '' : '*'}(${bat.balls})',
+                                    style: const TextStyle(
+                                      color: AppColors.champagne,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                      const SizedBox(width: 14),
+                      // Right: Top Bowler
+                      Expanded(
+                        child: bowl == null
+                            ? const SizedBox()
+                            : Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      bowl.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '${bowl.wickets}-${bowl.runsConceded}',
+                                    style: const TextStyle(
+                                      color: AppColors.champagne,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ),
+      );
+    }
+
+    // Group Super Overs by superOverNumber
+    final Map<int, List<InningsState>> superOvers = {};
+    for (final s in soInnings) {
+      superOvers.putIfAbsent(s.superOverNumber, () => []).add(s);
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Main Innings Summary Card
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 16, 14, 2),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.goldBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (mainInnings.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 14),
+                    child: Text(
+                      'No main innings recorded.',
+                      style: TextStyle(color: AppColors.textMuted),
+                    ),
+                  )
+                else
+                  ...mainInnings.map(buildInningsBlock),
+              ],
+            ),
+          ),
+
+          // 2. Super Over Summary Strip (only if played)
+          if (superOvers.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.goldBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: superOvers.entries.map((e) {
+                  final summary = e.value
+                      .map(
+                        (s) =>
+                            '${s.battingTeamShort} ${s.runs}-${s.wickets} (${s.oversText})',
+                      )
+                      .join('  vs  ');
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(
+                      'Super Over${superOvers.length > 1 ? ' #${e.key}' : ''}:  $summary',
+                      style: const TextStyle(
+                        color: AppColors.champagne,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 16),
+
+          // 3. Result / Winner & Player Of The Match Card
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isAbandoned
+                    ? AppColors.danger.withValues(alpha: 0.55)
+                    : AppColors.goldBorder,
+              ),
+            ),
+            child: Column(
+              children: [
+                // Winner / Result Row
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      if (hasWinnerTeam)
+                        _buildTeamBadge(winnerLogo, winnerShort)
+                      else
+                        Container(
+                          width: 58,
+                          height: 58,
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceElevated,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: isAbandoned
+                                  ? AppColors.danger
+                                  : AppColors.gold,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: Icon(
+                            isAbandoned
+                                ? Icons.cancel_outlined
+                                : Icons.balance_rounded,
+                            color: isAbandoned
+                                ? AppColors.danger
+                                : AppColors.gold,
+                            size: 28,
+                          ),
+                        ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              hasWinnerTeam ? 'Winner' : 'Result',
+                              style: const TextStyle(
+                                color: AppColors.textMuted,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              ctrl.resultSummary ??
+                                  match.resultSummary ??
+                                  'Match Finished',
+                              style: TextStyle(
+                                color: isAbandoned
+                                    ? AppColors.danger
+                                    : AppColors.textPrimary,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Player Of The Match Row (only for completed matches)
+                if (potm != null) ...[
+                  Divider(
+                    color: AppColors.gold.withValues(alpha: 0.18),
+                    height: 1,
+                  ),
+                  InkWell(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PlayerProfileScreen(
+                            playerId: potm.playerId,
+                            initialCouncilId: widget.tournament.councilId,
+                            initialFormat: match.format,
+                          ),
+                        ),
+                      );
+                    },
+                    borderRadius: const BorderRadius.vertical(
+                      bottom: Radius.circular(16),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          PlayerAvatar(
+                            photoPath: potmTeamPlayer?.player.photoPath,
+                            jerseyNumber:
+                                potmTeamPlayer?.player.jerseyNumber ?? 0,
+                            size: 58,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Player Of The Match',
+                                  style: TextStyle(
+                                    color: AppColors.textMuted,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  potm.playerName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${_formatStarContribution(potm)}  •  ${potm.totalPoints.toStringAsFixed(0)} pts',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: AppColors.champagne,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            Icons.chevron_right,
+                            color: AppColors.gold,
+                            size: 20,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          // [BUILD-2] Save Match Report (PDF) button mounts cleanly here
+        ],
+      ),
+    );
+  }
+
   Widget _buildWheelAreaBody(
     LiveMatchController ctrl,
     WheelSelection wheelSelection,
@@ -1652,6 +2072,12 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
         .where((b) => b.balls > 0 || b.runsConceded > 0)
         .toList();
 
+    final fowList = inn.buildFallOfWickets();
+    final isInningsDone =
+        inn.isCompleted ||
+        ctrl.phase == LiveMatchPhase.completed ||
+        ctrl.phase == LiveMatchPhase.abandoned;
+
     return Column(
       children: [
         // Innings Switcher Strip
@@ -1825,7 +2251,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                     if (yetToBat.isNotEmpty) ...[
                       const SizedBox(height: 10),
                       Text(
-                        'Yet To Bat: ${yetToBat.map((b) => b.name).join(', ')}',
+                        '${isInningsDone ? 'Did Not Bat' : 'Yet To Bat'}: ${yetToBat.map((b) => b.name).join(', ')}',
                         style: const TextStyle(
                           color: AppColors.textMuted,
                           fontSize: 11.5,
@@ -1838,6 +2264,45 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
               ),
 
               const SizedBox(height: 14),
+
+              if (fowList.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.goldBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Fall Of Wickets',
+                        style: TextStyle(
+                          color: AppColors.gold,
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Divider(color: AppColors.gold.withValues(alpha: 0.2)),
+                      Text(
+                        fowList
+                            .map(
+                              (f) =>
+                                  '${f.score}-${f.wicketNumber} (${f.batterName}, ${f.overNotation})',
+                            )
+                            .join(',  '),
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 12,
+                          height: 1.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
 
               // Bowling Card
               Container(
@@ -1861,11 +2326,14 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                             ),
                           ),
                         ),
-                        _MiniCol('O', width: 32, isHeader: true),
-                        _MiniCol('M', width: 24, isHeader: true),
-                        _MiniCol('R', width: 28, isHeader: true),
-                        _MiniCol('W', width: 24, isHeader: true),
-                        _MiniCol('Eco', width: 40, isHeader: true),
+                        _MiniCol('O', width: 26, isHeader: true),
+                        _MiniCol('M', width: 18, isHeader: true),
+                        _MiniCol('R', width: 24, isHeader: true),
+                        _MiniCol('W', width: 19, isHeader: true),
+                        _MiniCol('Eco', width: 33, isHeader: true),
+                        _MiniCol('0s', width: 21, isHeader: true),
+                        _MiniCol('WD', width: 22, isHeader: true),
+                        _MiniCol('NB', width: 22, isHeader: true),
                       ],
                     ),
                     Divider(color: AppColors.gold.withValues(alpha: 0.2)),
@@ -1886,25 +2354,30 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                               Expanded(
                                 child: Text(
                                   bw.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     color: AppColors.textPrimary,
-                                    fontSize: 13,
+                                    fontSize: 12.5,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ),
-                              _MiniCol(bw.oversText, width: 32),
-                              _MiniCol('${bw.maidens}', width: 24),
-                              _MiniCol('${bw.runsConceded}', width: 28),
+                              _MiniCol(bw.oversText, width: 26),
+                              _MiniCol('${bw.maidens}', width: 18),
+                              _MiniCol('${bw.runsConceded}', width: 24),
                               _MiniCol(
                                 '${bw.wickets}',
-                                width: 24,
+                                width: 19,
                                 color: AppColors.gold,
                               ),
                               _MiniCol(
                                 bw.economy.toStringAsFixed(1),
-                                width: 40,
+                                width: 33,
                               ),
+                              _MiniCol('${bw.dotBalls}', width: 21),
+                              _MiniCol('${bw.wides}', width: 22),
+                              _MiniCol('${bw.noBalls}', width: 22),
                             ],
                           ),
                         ),
@@ -2748,13 +3221,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
     final ctrl = _controller!;
     final safeIdx = _ballsInningsIdx.clamp(0, ctrl.innings.length - 1);
     final inn = ctrl.innings[safeIdx];
-
-    // Group balls by overNumber descending
-    final Map<int, List<BallEvent>> byOver = {};
-    for (final b in inn.ballsLog) {
-      byOver.putIfAbsent(b.overNumber, () => []).add(b);
-    }
-    final overNums = byOver.keys.toList()..sort((a, b) => b.compareTo(a));
+    final overSummaries = inn.buildOverSummaries().reversed.toList();
 
     return Column(
       children: [
@@ -2784,7 +3251,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
           ),
         ),
         Expanded(
-          child: overNums.isEmpty
+          child: overSummaries.isEmpty
               ? const Center(
                   child: Text(
                     'No deliveries bowled in this innings yet.',
@@ -2793,17 +3260,10 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
-                  itemCount: overNums.length,
+                  itemCount: overSummaries.length,
                   separatorBuilder: (_, index) => const SizedBox(height: 12),
                   itemBuilder: (context, index) {
-                    final ov = overNums[index];
-                    final balls = byOver[ov]!;
-                    final overTotal = balls.fold<int>(
-                      0,
-                      (s, b) => s + b.runsAdded,
-                    );
-                    final lastBall = balls.last;
-
+                    final ov = overSummaries[index];
                     return Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -2819,7 +3279,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                'OVER $ov  •  $overTotal Runs',
+                                'OVER ${ov.overNumber}  •  ${ov.overRuns} Runs',
                                 style: const TextStyle(
                                   color: AppColors.gold,
                                   fontSize: 12,
@@ -2827,7 +3287,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                                 ),
                               ),
                               Text(
-                                'Score ${lastBall.scoreAfter}-${lastBall.wicketsAfter}',
+                                'Score ${ov.scoreAfter}-${ov.wicketsAfter}',
                                 style: const TextStyle(
                                   color: AppColors.champagne,
                                   fontSize: 12,
@@ -2841,15 +3301,79 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                             height: 28,
                             child: ListView(
                               scrollDirection: Axis.horizontal,
-                              children: balls.map(_buildBallBubble).toList(),
+                              children: ov.balls.map(_buildBallBubble).toList(),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          // Over-End Bowler & Active Crease Batters Snapshot
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceElevated,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: AppColors.goldBorder.withValues(
+                                  alpha: 0.55,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: ov.battersAtCrease.map((bt) {
+                                      return Text(
+                                        '${bt.name}  ${bt.formatted}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: AppColors.textPrimary,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      ov.bowlerName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Text(
+                                      ov.bowlerFigures,
+                                      style: const TextStyle(
+                                        color: AppColors.gold,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                           Divider(
                             color: AppColors.gold.withValues(alpha: 0.2),
                             height: 18,
                           ),
-                          // Reverse chronological deliveries inside the over (clean ball-by-ball)
-                          ...balls.reversed.map(
+                          // Reverse chronological deliveries inside the over
+                          ...ov.balls.reversed.map(
                             (b) => Padding(
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Row(
@@ -3384,10 +3908,12 @@ class _MiniCol extends StatelessWidget {
       child: Text(
         text,
         textAlign: TextAlign.center,
+        maxLines: 1,
+        softWrap: false,
         style: TextStyle(
           color:
               color ?? (isHeader ? AppColors.textMuted : AppColors.textPrimary),
-          fontSize: isHeader ? 11 : 12,
+          fontSize: isHeader ? 10.5 : 11.5,
           fontWeight: isHeader ? FontWeight.bold : FontWeight.w500,
         ),
       ),
