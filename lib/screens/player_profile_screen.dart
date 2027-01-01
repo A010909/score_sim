@@ -446,14 +446,14 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
             itemCount: items.length,
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 4,
-              childAspectRatio: 1.45,
+              childAspectRatio: 1.25,
               crossAxisSpacing: 6,
               mainAxisSpacing: 8,
             ),
             itemBuilder: (context, index) {
               final item = items[index];
               return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                 decoration: BoxDecoration(
                   color: AppColors.surfaceElevated,
                   borderRadius: BorderRadius.circular(10),
@@ -489,6 +489,19 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+                    if (item.subLabel != null && item.subLabel!.isNotEmpty) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        item.subLabel!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.champagne,
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               );
@@ -702,7 +715,14 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
               _MetricTileData('Innings', '${c.batInnings}'),
               _MetricTileData('Not Outs', '${c.notOuts}'),
               _MetricTileData('Runs', '${c.runs}', accent: true),
-              _MetricTileData('HS', c.highScoreText, accent: true),
+              _MetricTileData(
+                'HS',
+                c.highScoreText,
+                subLabel: c.highScore >= 0 && c.highScoreOpp.isNotEmpty
+                    ? 'vs ${c.highScoreOpp}'
+                    : null,
+                accent: true,
+              ),
               _MetricTileData('Average', c.batAvg.toStringAsFixed(2)),
               _MetricTileData('Strike Rate', c.batSr.toStringAsFixed(1)),
               _MetricTileData('Balls', '${c.ballsFaced}'),
@@ -728,7 +748,14 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
               _MetricTileData('Overs', c.oversText),
               _MetricTileData('Maidens', '${c.maidens}'),
               _MetricTileData('Wickets', '${c.wickets}', accent: true),
-              _MetricTileData('BBI', c.bestBowlText, accent: true),
+              _MetricTileData(
+                'BBI',
+                c.bestBowlText,
+                subLabel: c.bestBowlWkts >= 0 && c.bestBowlOpp.isNotEmpty
+                    ? 'vs ${c.bestBowlOpp}'
+                    : null,
+                accent: true,
+              ),
               _MetricTileData('Runs', '${c.runsConceded}'),
               _MetricTileData(
                 'Average',
@@ -2202,9 +2229,15 @@ class _PlayerProfileScreenState extends State<PlayerProfileScreen>
 class _MetricTileData {
   final String label;
   final String value;
+  final String? subLabel;
   final bool accent;
 
-  const _MetricTileData(this.label, this.value, {this.accent = false});
+  const _MetricTileData(
+    this.label,
+    this.value, {
+    this.subLabel,
+    this.accent = false,
+  });
 }
 
 class _OppCell extends StatelessWidget {

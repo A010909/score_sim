@@ -34,6 +34,7 @@ class _ArrivalStatBucket {
   final int hundreds;
   final int highScore;
   final bool highScoreNotOut;
+  final String hsOpp;
   final List<String> recentBat;
 
   // Bowling
@@ -46,6 +47,7 @@ class _ArrivalStatBucket {
   final int fiveW;
   final int bestBowlWkts;
   final int bestBowlRuns;
+  final String bbiOpp;
   final List<String> recentBowl;
 
   final int potmCount;
@@ -64,6 +66,7 @@ class _ArrivalStatBucket {
     this.hundreds = 0,
     this.highScore = -1,
     this.highScoreNotOut = false,
+    this.hsOpp = '',
     this.recentBat = const [],
     this.bowlInnings = 0,
     this.ballsBowled = 0,
@@ -74,6 +77,7 @@ class _ArrivalStatBucket {
     this.fiveW = 0,
     this.bestBowlWkts = -1,
     this.bestBowlRuns = 0,
+    this.bbiOpp = '',
     this.recentBowl = const [],
     this.potmCount = 0,
   });
@@ -223,25 +227,28 @@ class _ArrivalStatsLoader {
 
       int highScore = -1;
       bool hsNotOut = false;
+      String hsOpp = '';
       final List<String> recentBat = [];
 
       if (!isBowlingMode && batInn > 0) {
         final hsRows = await db.rawQuery('''
-          SELECT mps.runs_scored, mps.is_not_out
-          FROM match_player_stats mps
-          INNER JOIN matches m ON mps.match_id = m.id
-          INNER JOIN tournament_editions te ON m.edition_id = te.id
-          INNER JOIN competitions comp ON te.competition_id = comp.id
-          WHERE mps.player_id = ?
-            AND m.status IN ('completed', 'abandoned')
-            AND mps.did_bat = 1
-            $extraWhere
-          ORDER BY mps.runs_scored DESC, mps.is_not_out DESC, mps.balls_faced ASC
-          LIMIT 1
-        ''', baseArgs);
+     SELECT mps.runs_scored, mps.is_not_out, ot.short_name AS opp_short
+     FROM match_player_stats mps
+     INNER JOIN matches m ON mps.match_id = m.id
+     INNER JOIN tournament_editions te ON m.edition_id = te.id
+     INNER JOIN competitions comp ON te.competition_id = comp.id
+     INNER JOIN teams ot ON mps.opponent_team_id = ot.id
+     WHERE mps.player_id = ?
+       AND m.status IN ('completed', 'abandoned')
+       AND mps.did_bat = 1
+       $extraWhere
+     ORDER BY mps.runs_scored DESC, mps.is_not_out DESC, mps.balls_faced ASC
+     LIMIT 1
+   ''', baseArgs);
         if (hsRows.isNotEmpty) {
           highScore = (hsRows.first['runs_scored'] as num?)?.toInt() ?? -1;
           hsNotOut = ((hsRows.first['is_not_out'] as num?)?.toInt() ?? 0) == 1;
+          hsOpp = (hsRows.first['opp_short'] as String?) ?? '';
         }
 
         final recBatRows = await db.rawQuery('''
@@ -266,25 +273,28 @@ class _ArrivalStatsLoader {
 
       int bestWkts = -1;
       int bestRuns = 0;
+      String bbiOpp = '';
       final List<String> recentBowl = [];
 
       if (isBowlingMode && bowlInn > 0) {
         final bbiRows = await db.rawQuery('''
-          SELECT mps.wickets_taken, mps.runs_conceded
-          FROM match_player_stats mps
-          INNER JOIN matches m ON mps.match_id = m.id
-          INNER JOIN tournament_editions te ON m.edition_id = te.id
-          INNER JOIN competitions comp ON te.competition_id = comp.id
-          WHERE mps.player_id = ?
-            AND m.status IN ('completed', 'abandoned')
-            AND mps.balls_bowled > 0
-            $extraWhere
-          ORDER BY mps.wickets_taken DESC, mps.runs_conceded ASC
-          LIMIT 1
-        ''', baseArgs);
+     SELECT mps.wickets_taken, mps.runs_conceded, ot.short_name AS opp_short
+     FROM match_player_stats mps
+     INNER JOIN matches m ON mps.match_id = m.id
+     INNER JOIN tournament_editions te ON m.edition_id = te.id
+     INNER JOIN competitions comp ON te.competition_id = comp.id
+     INNER JOIN teams ot ON mps.opponent_team_id = ot.id
+     WHERE mps.player_id = ?
+       AND m.status IN ('completed', 'abandoned')
+       AND mps.balls_bowled > 0
+       $extraWhere
+     ORDER BY mps.wickets_taken DESC, mps.runs_conceded ASC
+     LIMIT 1
+   ''', baseArgs);
         if (bbiRows.isNotEmpty) {
           bestWkts = (bbiRows.first['wickets_taken'] as num?)?.toInt() ?? -1;
           bestRuns = (bbiRows.first['runs_conceded'] as num?)?.toInt() ?? 0;
+          bbiOpp = (bbiRows.first['opp_short'] as String?) ?? '';
         }
 
         final recBowlRows = await db.rawQuery('''
@@ -333,6 +343,8 @@ class _ArrivalStatsLoader {
         bestBowlRuns: bestRuns,
         recentBowl: recentBowl,
         potmCount: (a['potms'] as num?)?.toInt() ?? 0,
+        hsOpp: hsOpp,
+        bbiOpp: bbiOpp,
       );
     }
 
@@ -529,9 +541,14 @@ class _PlayerArrivalDialogState extends State<_PlayerArrivalDialog> {
   int _activePlayerIdx = 0;
   int _activeBucketIdx = 0;
 
-  Widget _buildStatTile(String label, String value, {bool accent = false}) {
+  Widget _buildStatTile(
+    String label,
+    String value, {
+    bool accent = false,
+    String? subLabel,
+  }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         borderRadius: BorderRadius.circular(10),
@@ -554,16 +571,29 @@ class _PlayerArrivalDialogState extends State<_PlayerArrivalDialog> {
               fontWeight: FontWeight.w900,
             ),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 1),
           Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: AppColors.textMuted,
-              fontSize: 9.5,
+              fontSize: 9.0,
               fontWeight: FontWeight.bold,
               letterSpacing: 0.4,
             ),
           ),
+          if (subLabel != null && subLabel.isNotEmpty)
+            Text(
+              subLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.champagne,
+                fontSize: 8.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
         ],
       ),
     );
@@ -597,6 +627,7 @@ class _PlayerArrivalDialogState extends State<_PlayerArrivalDialog> {
   }
 
   Widget _buildStatsBody(_ArrivalStatBucket bucket) {
+    final showOpp = !bucket.tabLabel.startsWith('vs ');
     final hasRelevantData = widget.isBowlingMode
         ? bucket.bowlInnings > 0
         : bucket.batInnings > 0;
@@ -660,7 +691,17 @@ class _PlayerArrivalDialogState extends State<_PlayerArrivalDialog> {
                 '${bucket.matches}/${bucket.bowlInnings}',
               ),
               _buildStatTile('WICKETS', '${bucket.wickets}', accent: true),
-              _buildStatTile('BBI', bucket.bbiText, accent: true),
+              _buildStatTile(
+                'BBI',
+                bucket.bbiText,
+                accent: true,
+                subLabel:
+                    showOpp &&
+                        bucket.bestBowlWkts >= 0 &&
+                        bucket.bbiOpp.isNotEmpty
+                    ? 'vs ${bucket.bbiOpp}'
+                    : null,
+              ),
               _buildStatTile('ECONOMY', bucket.bowlEco.toStringAsFixed(2)),
               _buildStatTile(
                 'AVERAGE',
@@ -718,7 +759,15 @@ class _PlayerArrivalDialogState extends State<_PlayerArrivalDialog> {
               '${bucket.matches}/${bucket.batInnings}',
             ),
             _buildStatTile('RUNS', '${bucket.runs}', accent: true),
-            _buildStatTile('HIGH SCORE', bucket.hsText, accent: true),
+            _buildStatTile(
+              'HIGH SCORE',
+              bucket.hsText,
+              accent: true,
+              subLabel:
+                  showOpp && bucket.highScore >= 0 && bucket.hsOpp.isNotEmpty
+                  ? 'vs ${bucket.hsOpp}'
+                  : null,
+            ),
             _buildStatTile('AVERAGE', bucket.batAvg.toStringAsFixed(1)),
             _buildStatTile('STRIKE RATE', bucket.batSr.toStringAsFixed(1)),
             _buildStatTile(

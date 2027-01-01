@@ -11,6 +11,7 @@ import '../theme/app_colors.dart';
 import '../widgets/award_plaque_card.dart';
 import 'app_guide_screen.dart';
 import 'council_dashboard_screen.dart';
+import '../app_info.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -164,7 +165,7 @@ class _HomeScreenState extends State<HomeScreen> {
             '• Active Year: ${result.activeYear}\n'
             '• Councils: ${result.councilsCount}\n'
             '• Global Players: ${result.playersCount}\n'
-            '• Matches : ${result.matchesCount}\n'
+            '• Matches: ${result.matchesCount}\n'
             '• Embedded Logos & Photos: ${result.mediaCount}',
             style: const TextStyle(height: 1.45),
           ),
@@ -245,7 +246,7 @@ class _HomeScreenState extends State<HomeScreen> {
             '• Councils: ${result.councilsCount}\n'
             '• Teams: ${result.teamsCount}\n'
             '• Global Players: ${result.playersCount}\n'
-            '• Matches : ${result.matchesCount}\n'
+            '• Matches: ${result.matchesCount}\n'
             '• Hall of Fame Honors: ${result.awardsCount}\n'
             '• Logos & Photos Relinked: ${result.mediaRestoredCount}',
             style: const TextStyle(height: 1.45),
@@ -699,6 +700,30 @@ class _HomeScreenState extends State<HomeScreen> {
           'Score Sim',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.goldBorder),
+                ),
+                child: const Text(
+                  AppInfo.versionTag,
+                  style: TextStyle(
+                    color: AppColors.gold,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())

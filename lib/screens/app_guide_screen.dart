@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app_info.dart';
 import '../theme/app_colors.dart';
 
 class AppGuideScreen extends StatefulWidget {
@@ -235,7 +236,7 @@ class _AppGuideScreenState extends State<AppGuideScreen>
             ),
             _buildRuleBullet(
               'Councils',
-              'Clones Top-level cricket boards (e.g., ICC, BCCI, Domestic boards). Each Council owns its own Teams, Tournaments, Rankings, Records Wall, and Hall of Fame.',
+              'Rpresents Top-level cricket boards (e.g., ICC, BCCI, Domestic boards). Each Council owns its own Teams, Tournaments, Rankings, Records Wall, and Hall of Fame.',
             ),
           ],
         ),
@@ -531,7 +532,7 @@ class _AppGuideScreenState extends State<AppGuideScreen>
             ),
             _buildRuleBullet(
               'Swipeable Leaderboards',
-              'Player tabs (Batting, Bowling, Fielding, Impact & Rankings) + Team tabs (Results, Team Batting, Bowling & Victory Margins), capped at Top 100 with Gold/Silver/Bronze podium cards and a 1-tap ≡ Jump Menu.',
+              'Player tabs (Batting, Bowling, Fielding, Impact & Rankings) + Team tabs (Results, Team Batting, Bowling & Victory Margins), capped at Top 50 with Gold/Silver/Bronze podium cards and a 1-tap ≡ Jump Menu.',
             ),
             _buildRuleBullet(
               'Player Profile, Insights & Compare',
@@ -553,10 +554,7 @@ class _AppGuideScreenState extends State<AppGuideScreen>
                 '≥ 5 Inn & ≥ 3 Dismissals',
               ],
               ['Batting SR (Tour / Year)', '≥ 20 Balls Faced'],
-              [
-                'Batting SR & Boundary % (Council All-Time)',
-                '≥ 60 Balls Faced',
-              ],
+              ['Batting SR (Council All-Time)', '≥ 60 Balls Faced'],
               ['Best Innings Strike Rate', '≥ 10 Balls in an Innings'],
               ['Bowling Economy (Tour / Year / Team)', '≥ 4 Overs Bowled'],
               ['Bowling Economy (Council All-Time)', '≥ 12 Overs Bowled'],
@@ -638,7 +636,7 @@ class _AppGuideScreenState extends State<AppGuideScreen>
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
             ),
             Text(
-              'Complete Rules, Wheels, 4-Tier Ratings & System Guide',
+              'Complete Rules, Wheels, 4-Tier Ratings  •  ${AppInfo.versionTag}',
               style: TextStyle(
                 color: AppColors.textMuted,
                 fontSize: 11,

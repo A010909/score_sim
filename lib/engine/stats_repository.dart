@@ -739,34 +739,8 @@ class _TeamAgg {
   int nrrBallsAgainst = 0;
 
   int highTotal = -1;
-  int highTotalWkts = 0;
-  int highTotalBalls = 0;
-  String highTotalOpp = '';
-
-  int lowTotal = 99999;
-  int lowTotalWkts = 0;
-  int lowTotalBalls = 0;
-  String lowTotalOpp = '';
 
   int bigTotalsCount = 0;
-
-  int highestChaseScore = -1;
-  int highestChaseWkts = 0;
-  int highestChaseTarget = 0;
-  String highestChaseOpp = '';
-
-  int lowestDefendedScore = 99999;
-  int lowestDefendedWkts = 0;
-  int lowestDefendedMargin = 0;
-  String lowestDefendedOpp = '';
-
-  int biggestRunWinMargin = -1;
-  String biggestRunWinScore = '';
-  String biggestRunWinOpp = '';
-
-  int biggestWktWinMargin = -1;
-  int biggestWktWinBallsLeft = -1;
-  String biggestWktWinOpp = '';
 
   int bowlInnings = 0;
   int runsAgainst = 0;
@@ -798,8 +772,28 @@ class _TeamAgg {
       ballsAgainst > 0 ? (runsAgainst * 6.0) / ballsAgainst : 999.0;
 }
 
+class _TeamEventRow {
+  final _TeamAgg team;
+  final int primary;
+  final int secondary;
+  final int tertiary;
+  final String col1;
+  final String col2;
+  final String col3;
+
+  const _TeamEventRow({
+    required this.team,
+    required this.primary,
+    this.secondary = 0,
+    this.tertiary = 0,
+    required this.col1,
+    required this.col2,
+    required this.col3,
+  });
+}
+
 class StatsRepository {
-  static const int maxLeaderboardSize = 100;
+  static const int maxLeaderboardSize = 50;
 
   static String _oversFmt(int balls) => '${balls ~/ 6}.${balls % 6}';
 
@@ -814,7 +808,7 @@ class StatsRepository {
   }
 
   // ===========================================================================
-  // PLAYER LEADERBOARDS (ALL 36 TABS)
+  // PLAYER LEADERBOARDS (ALL 28 TABS)
   // ===========================================================================
   static Future<List<StatLeaderboard>> loadPlayerLeaderboards(
     StatsFilter filter,
@@ -962,12 +956,7 @@ class StatsRepository {
     final hsRows = await db.rawQuery('''
       SELECT mps.player_id, p.name AS player_name, p.photo_path AS player_photo,
              p.jersey_number AS player_jersey, t.short_name AS team_short,
-             ot.short_name AS opp_short, mps.runs_scored, mps.balls_faced, mps.is_not_out,
-             MAX(
-               mps.runs_scored * 100000
-               + mps.is_not_out * 10000
-               + CASE WHEN mps.balls_faced < 9999 THEN 9999 - mps.balls_faced ELSE 0 END
-             ) AS sort_key
+             ot.short_name AS opp_short, mps.runs_scored, mps.balls_faced, mps.is_not_out
       FROM match_player_stats mps
       INNER JOIN matches m ON mps.match_id = m.id
       INNER JOIN tournament_editions te ON m.edition_id = te.id
@@ -975,9 +964,8 @@ class StatsRepository {
       INNER JOIN players p ON mps.player_id = p.id
       INNER JOIN teams t ON mps.team_id = t.id
       INNER JOIN teams ot ON mps.opponent_team_id = ot.id
-      WHERE $whereSql AND mps.did_bat = 1
-      GROUP BY mps.player_id
-      ORDER BY sort_key DESC
+      WHERE $whereSql AND mps.did_bat = 1 AND mps.runs_scored > 0
+      ORDER BY mps.runs_scored DESC, mps.is_not_out DESC, mps.balls_faced ASC
       LIMIT $maxLeaderboardSize
     ''', args);
 
@@ -986,8 +974,7 @@ class StatsRepository {
       SELECT mps.player_id, p.name AS player_name, p.photo_path AS player_photo,
              p.jersey_number AS player_jersey, t.short_name AS team_short,
              ot.short_name AS opp_short, mps.runs_scored, mps.balls_faced, mps.is_not_out,
-             (mps.runs_scored * 100.0 / mps.balls_faced) AS inn_sr,
-             MAX((mps.runs_scored * 100.0 / mps.balls_faced) * 100000.0 + mps.runs_scored) AS sort_key
+             (mps.runs_scored * 100.0 / mps.balls_faced) AS inn_sr
       FROM match_player_stats mps
       INNER JOIN matches m ON mps.match_id = m.id
       INNER JOIN tournament_editions te ON m.edition_id = te.id
@@ -995,9 +982,8 @@ class StatsRepository {
       INNER JOIN players p ON mps.player_id = p.id
       INNER JOIN teams t ON mps.team_id = t.id
       INNER JOIN teams ot ON mps.opponent_team_id = ot.id
-      WHERE $whereSql AND mps.did_bat = 1 AND mps.balls_faced >= ?
-      GROUP BY mps.player_id
-      ORDER BY sort_key DESC
+      WHERE $whereSql AND mps.did_bat = 1 AND mps.balls_faced >= ? AND mps.runs_scored > 0
+      ORDER BY inn_sr DESC, mps.runs_scored DESC
       LIMIT $maxLeaderboardSize
     ''',
       [...args, innSrMinBalls],
@@ -1006,11 +992,7 @@ class StatsRepository {
     final bbiRows = await db.rawQuery('''
       SELECT mps.player_id, p.name AS player_name, p.photo_path AS player_photo,
              p.jersey_number AS player_jersey, t.short_name AS team_short,
-             ot.short_name AS opp_short, mps.wickets_taken, mps.runs_conceded, mps.balls_bowled,
-             MAX(
-               mps.wickets_taken * 100000
-               + CASE WHEN mps.runs_conceded < 9999 THEN 9999 - mps.runs_conceded ELSE 0 END
-             ) AS sort_key
+             ot.short_name AS opp_short, mps.wickets_taken, mps.runs_conceded, mps.balls_bowled
       FROM match_player_stats mps
       INNER JOIN matches m ON mps.match_id = m.id
       INNER JOIN tournament_editions te ON m.edition_id = te.id
@@ -1018,9 +1000,8 @@ class StatsRepository {
       INNER JOIN players p ON mps.player_id = p.id
       INNER JOIN teams t ON mps.team_id = t.id
       INNER JOIN teams ot ON mps.opponent_team_id = ot.id
-      WHERE $whereSql AND mps.balls_bowled > 0
-      GROUP BY mps.player_id
-      ORDER BY sort_key DESC
+      WHERE $whereSql AND mps.balls_bowled > 0 AND mps.wickets_taken > 0
+      ORDER BY mps.wickets_taken DESC, mps.runs_conceded ASC, mps.balls_bowled ASC
       LIMIT $maxLeaderboardSize
     ''', args);
 
@@ -1029,7 +1010,7 @@ class StatsRepository {
              p.jersey_number AS player_jersey, t.short_name AS team_short,
              ot.short_name AS opp_short, mps.did_bat, mps.runs_scored, mps.balls_faced,
              mps.is_not_out, mps.balls_bowled, mps.wickets_taken, mps.runs_conceded,
-             MAX(mps.match_rating) AS best_rtg
+             mps.match_rating AS best_rtg
       FROM match_player_stats mps
       INNER JOIN matches m ON mps.match_id = m.id
       INNER JOIN tournament_editions te ON m.edition_id = te.id
@@ -1037,9 +1018,8 @@ class StatsRepository {
       INNER JOIN players p ON mps.player_id = p.id
       INNER JOIN teams t ON mps.team_id = t.id
       INNER JOIN teams ot ON mps.opponent_team_id = ot.id
-      WHERE $whereSql
-      GROUP BY mps.player_id
-      ORDER BY best_rtg DESC
+      WHERE $whereSql AND mps.match_rating > 0
+      ORDER BY mps.match_rating DESC
       LIMIT $maxLeaderboardSize
     ''', args);
 
@@ -1100,7 +1080,7 @@ class StatsRepository {
 
     final boards = <StatLeaderboard>[];
 
-    // --- BATTING (14 Tabs) ---
+    // --- BATTING (10 Tabs) ---
     boards.add(
       StatLeaderboard(
         id: 'most_runs',
@@ -1316,7 +1296,7 @@ class StatsRepository {
       ),
     );
 
-    // --- BOWLING (11 Tabs) ---
+    // --- BOWLING (9 Tabs) ---
     boards.add(
       StatLeaderboard(
         id: 'most_wickets',
@@ -1543,7 +1523,7 @@ class StatsRepository {
       ),
     );
 
-    // --- FIELDING (5 Tabs) ---
+    // --- FIELDING (4 Tabs) ---
     boards.add(
       StatLeaderboard(
         id: 'most_catches',
@@ -1996,7 +1976,7 @@ class StatsRepository {
   }
 
   // ===========================================================================
-  // TEAM LEADERBOARDS (ALL 22 TABS)
+  // TEAM LEADERBOARDS (ALL 16 TABS)
   // ===========================================================================
   static Future<List<StatLeaderboard>> loadTeamLeaderboards(
     StatsFilter filter,
@@ -2069,6 +2049,13 @@ class StatsRepository {
     ''', args);
 
     final Map<int, _TeamAgg> byTeam = {};
+
+    final highTotalEvents = <_TeamEventRow>[];
+    final lowTotalEvents = <_TeamEventRow>[];
+    final chaseEvents = <_TeamEventRow>[];
+    final defendEvents = <_TeamEventRow>[];
+    final runWinEvents = <_TeamEventRow>[];
+    final wktWinEvents = <_TeamEventRow>[];
 
     _TeamAgg getTeam(int id, String name, String short, String? logo) {
       return byTeam.putIfAbsent(
@@ -2164,21 +2151,33 @@ class StatsRepository {
 
         if (runs > batTeam.highTotal) {
           batTeam.highTotal = runs;
-          batTeam.highTotalWkts = wkts;
-          batTeam.highTotalBalls = balls;
-          batTeam.highTotalOpp = bowlTeam.shortName;
         }
+        highTotalEvents.add(
+          _TeamEventRow(
+            team: batTeam,
+            primary: runs,
+            secondary: wkts,
+            tertiary: balls,
+            col1: '$runs/$wkts',
+            col2: _oversFmt(balls),
+            col3: bowlTeam.shortName,
+          ),
+        );
 
         // Lowest total: completed match, exclude winning 2nd-innings chases
         final isWinningChase =
             i == 1 && status == 'completed' && winnerId == batId;
         if (status == 'completed' && !isWinningChase && balls > 0) {
-          if (runs < batTeam.lowTotal) {
-            batTeam.lowTotal = runs;
-            batTeam.lowTotalWkts = wkts;
-            batTeam.lowTotalBalls = balls;
-            batTeam.lowTotalOpp = bowlTeam.shortName;
-          }
+          lowTotalEvents.add(
+            _TeamEventRow(
+              team: batTeam,
+              primary: runs,
+              secondary: wkts,
+              col1: '$runs/$wkts',
+              col2: _oversFmt(balls),
+              col3: bowlTeam.shortName,
+            ),
+          );
         }
 
         // ICC NRR (excludes abandoned/no_result)
@@ -2213,35 +2212,55 @@ class StatsRepository {
 
         if (winnerId == bat1Id) {
           final margin = r1 - r2;
-          if (r1 < t1.lowestDefendedScore) {
-            t1.lowestDefendedScore = r1;
-            t1.lowestDefendedWkts = w1;
-            t1.lowestDefendedMargin = margin;
-            t1.lowestDefendedOpp = t2.shortName;
-          }
-          if (margin > t1.biggestRunWinMargin) {
-            t1.biggestRunWinMargin = margin;
-            t1.biggestRunWinScore = '$r1/$w1';
-            t1.biggestRunWinOpp = t2.shortName;
+          defendEvents.add(
+            _TeamEventRow(
+              team: t1,
+              primary: r1,
+              secondary: margin,
+              col1: '$r1/$w1',
+              col2: t2.shortName,
+              col3: '${margin}r',
+            ),
+          );
+          if (margin > 0) {
+            runWinEvents.add(
+              _TeamEventRow(
+                team: t1,
+                primary: margin,
+                secondary: r1,
+                col1: '${margin}r',
+                col2: '$r1/$w1',
+                col3: t2.shortName,
+              ),
+            );
           }
         } else if (winnerId == bat2Id) {
           final target = r1 + 1;
-          if (target > t2.highestChaseTarget) {
-            t2.highestChaseTarget = target;
-            t2.highestChaseScore = r2;
-            t2.highestChaseWkts = w2;
-            t2.highestChaseOpp = t1.shortName;
-          }
+          chaseEvents.add(
+            _TeamEventRow(
+              team: t2,
+              primary: target,
+              secondary: w2,
+              col1: '$r2/$w2',
+              col2: '$target',
+              col3: t1.shortName,
+            ),
+          );
           final wktMargin = (10 - w2).clamp(1, 10);
           final ballsLeft = oversLimit != null
               ? ((oversLimit * 6) - b2).clamp(0, 9999)
               : 0;
-          if (wktMargin > t2.biggestWktWinMargin ||
-              (wktMargin == t2.biggestWktWinMargin &&
-                  ballsLeft > t2.biggestWktWinBallsLeft)) {
-            t2.biggestWktWinMargin = wktMargin;
-            t2.biggestWktWinBallsLeft = ballsLeft;
-            t2.biggestWktWinOpp = t1.shortName;
+          if (wktMargin > 0) {
+            wktWinEvents.add(
+              _TeamEventRow(
+                team: t2,
+                primary: wktMargin,
+                secondary: ballsLeft,
+                col1: '${wktMargin}w',
+                col2: '${ballsLeft}b',
+                col3: t1.shortName,
+              ),
+            );
           }
         }
       }
@@ -2326,9 +2345,20 @@ class StatsRepository {
       return copy.take(maxLeaderboardSize).map(mapFn).toList();
     }
 
+    List<StatEntry> topEvents(
+      List<_TeamEventRow> list,
+      int Function(_TeamEventRow a, _TeamEventRow b) compare,
+    ) {
+      final copy = List<_TeamEventRow>.from(list)..sort(compare);
+      return copy
+          .take(maxLeaderboardSize)
+          .map((e) => tEntry(e.team, e.col1, e.col2, e.col3))
+          .toList();
+    }
+
     final boards = <StatLeaderboard>[];
 
-    // --- RESULTS & DOMINANCE (7 Tabs) ---
+    // --- RESULTS & DOMINANCE (5 Tabs) ---
     boards.add(
       StatLeaderboard(
         id: 'team_most_wins',
@@ -2471,16 +2501,12 @@ class StatsRepository {
         col1Label: 'Score',
         col2Label: 'Ov',
         col3Label: 'Opp',
-        entries: top100(
-          teams.where((t) => t.highTotal >= 0).toList(),
-          (a, b) => b.highTotal.compareTo(a.highTotal),
-          (t) => tEntry(
-            t,
-            '${t.highTotal}/${t.highTotalWkts}',
-            _oversFmt(t.highTotalBalls),
-            t.highTotalOpp,
-          ),
-        ),
+        entries: topEvents(highTotalEvents, (a, b) {
+          final c = b.primary.compareTo(a.primary);
+          if (c != 0) return c;
+          final w = a.secondary.compareTo(b.secondary);
+          return w != 0 ? w : a.tertiary.compareTo(b.tertiary);
+        }),
       ),
     );
 
@@ -2492,16 +2518,10 @@ class StatsRepository {
         col1Label: 'Score',
         col2Label: 'Ov',
         col3Label: 'Opp',
-        entries: top100(
-          teams.where((t) => t.lowTotal < 99999).toList(),
-          (a, b) => a.lowTotal.compareTo(b.lowTotal),
-          (t) => tEntry(
-            t,
-            '${t.lowTotal}/${t.lowTotalWkts}',
-            _oversFmt(t.lowTotalBalls),
-            t.lowTotalOpp,
-          ),
-        ),
+        entries: topEvents(lowTotalEvents, (a, b) {
+          final c = a.primary.compareTo(b.primary);
+          return c != 0 ? c : b.secondary.compareTo(a.secondary);
+        }),
       ),
     );
 
@@ -2590,20 +2610,14 @@ class StatsRepository {
         col1Label: 'Score',
         col2Label: 'Target',
         col3Label: 'Opp',
-        entries: top100(
-          teams.where((t) => t.highestChaseTarget > 0).toList(),
-          (a, b) => b.highestChaseTarget.compareTo(a.highestChaseTarget),
-          (t) => tEntry(
-            t,
-            '${t.highestChaseScore}/${t.highestChaseWkts}',
-            '${t.highestChaseTarget}',
-            t.highestChaseOpp,
-          ),
-        ),
+        entries: topEvents(chaseEvents, (a, b) {
+          final c = b.primary.compareTo(a.primary);
+          return c != 0 ? c : a.secondary.compareTo(b.secondary);
+        }),
       ),
     );
 
-    // --- TEAM BOWLING & MARGINS (6 Tabs) ---
+    // --- TEAM BOWLING & MARGINS (4 Tabs) ---
 
     bool teamEcoRelaxed = false;
     final teamEcoPool = applyTeamCutoff(
@@ -2644,16 +2658,10 @@ class StatsRepository {
         col1Label: 'Score',
         col2Label: 'Opp',
         col3Label: 'Margin',
-        entries: top100(
-          teams.where((t) => t.lowestDefendedScore < 99999).toList(),
-          (a, b) => a.lowestDefendedScore.compareTo(b.lowestDefendedScore),
-          (t) => tEntry(
-            t,
-            '${t.lowestDefendedScore}/${t.lowestDefendedWkts}',
-            t.lowestDefendedOpp,
-            '${t.lowestDefendedMargin}r',
-          ),
-        ),
+        entries: topEvents(defendEvents, (a, b) {
+          final c = a.primary.compareTo(b.primary);
+          return c != 0 ? c : a.secondary.compareTo(b.secondary);
+        }),
       ),
     );
 
@@ -2665,16 +2673,10 @@ class StatsRepository {
         col1Label: 'Margin',
         col2Label: 'Score',
         col3Label: 'Opp',
-        entries: top100(
-          teams.where((t) => t.biggestRunWinMargin > 0).toList(),
-          (a, b) => b.biggestRunWinMargin.compareTo(a.biggestRunWinMargin),
-          (t) => tEntry(
-            t,
-            '${t.biggestRunWinMargin}r',
-            t.biggestRunWinScore,
-            t.biggestRunWinOpp,
-          ),
-        ),
+        entries: topEvents(runWinEvents, (a, b) {
+          final c = b.primary.compareTo(a.primary);
+          return c != 0 ? c : b.secondary.compareTo(a.secondary);
+        }),
       ),
     );
 
@@ -2686,21 +2688,10 @@ class StatsRepository {
         col1Label: 'Margin',
         col2Label: 'Balls',
         col3Label: 'Opp',
-        entries: top100(
-          teams.where((t) => t.biggestWktWinMargin > 0).toList(),
-          (a, b) {
-            final c = b.biggestWktWinMargin.compareTo(a.biggestWktWinMargin);
-            return c != 0
-                ? c
-                : b.biggestWktWinBallsLeft.compareTo(a.biggestWktWinBallsLeft);
-          },
-          (t) => tEntry(
-            t,
-            '${t.biggestWktWinMargin}w',
-            '${t.biggestWktWinBallsLeft}b',
-            t.biggestWktWinOpp,
-          ),
-        ),
+        entries: topEvents(wktWinEvents, (a, b) {
+          final c = b.primary.compareTo(a.primary);
+          return c != 0 ? c : b.secondary.compareTo(a.secondary);
+        }),
       ),
     );
 

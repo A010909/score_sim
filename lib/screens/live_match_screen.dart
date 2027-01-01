@@ -2372,7 +2372,6 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
               const SizedBox(height: 14),
 
               if (fowList.isNotEmpty) ...[
-                const SizedBox(height: 14),
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -2448,6 +2447,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                     ],
                   ),
                 ),
+                const SizedBox(height: 14),
               ],
 
               // Bowling Card
@@ -3361,7 +3361,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
   }
 
   // ===========================================================================
-  // TAB 5: BALLS (Over-by-Over Commentary Feed)
+  // TAB 5: BALLS (Over-by-Over Feed)
   // ===========================================================================
   Widget _buildBallsTab() {
     final ctrl = _controller!;
@@ -3451,7 +3451,6 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
                             ),
                           ),
                           const SizedBox(height: 8),
-                          // Over-End Bowler & Active Crease Batters Snapshot
                           // Over-End Active Batters & Bowler Snapshot
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -3623,7 +3622,7 @@ class _LiveMatchScreenState extends State<LiveMatchScreen>
   }
 
   // ===========================================================================
-  // TAB 6: INFO (INFO / SQUAD live + COMPARE / HEAD TO HEAD Phase 06 shells)
+  // TAB 6: INFO (INFO / SQUAD / COMPARE / HEAD TO HEAD)
   // ===========================================================================
   Widget _buildInfoTab() {
     final match = _match!;

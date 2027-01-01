@@ -11,6 +11,7 @@ import '../models/tournament.dart';
 import 'live_match_controller.dart';
 import 'pdf_theme.dart';
 import 'rating_engine.dart';
+import '../app_info.dart';
 
 class MatchPdfExportResult {
   final bool cancelled;
@@ -85,7 +86,7 @@ class MatchPdfExporter {
     );
     final pageTheme = AppPdfTheme.buildPageTheme();
     final footerText =
-        'Score Sim Match Report  |  Match ID: sim#${match.id ?? 0}';
+        'Score Sim ${AppInfo.versionTag} Match Report  |  Match ID: sim#${match.id ?? 0}';
 
     final mainInnings = controller.innings
         .where((i) => !i.isSuperOver)
@@ -224,36 +225,6 @@ class MatchPdfExporter {
         );
       }
     }
-
-    // -------------------------------------------------------------------------
-    // FINAL SECTION: TOP MATCH IMPACT (SUPER STARS)
-    // -------------------------------------------------------------------------
-    if (stars.isNotEmpty) {
-      final displayStars = stars.take(12).toList();
-      doc.addPage(
-        pw.MultiPage(
-          pageTheme: pageTheme,
-          footer: (ctx) => AppPdfTheme.buildFooter(ctx, leftLabel: footerText),
-          build: (_) => [
-            AppPdfTheme.sectionHeader(
-              'TOP MATCH IMPACT (SUPER STARS)',
-              trailing: controller.phase == LiveMatchPhase.completed
-                  ? 'POTM & IMPACT RATINGS'
-                  : 'MATCH IMPACT',
-            ),
-            pw.SizedBox(height: 10),
-            if (potm != null) ...[
-              _buildSuperStarPodiumBanner(potm, squadById[potm.playerId]),
-              pw.SizedBox(height: 10),
-            ],
-            ...displayStars.asMap().entries.map((entry) {
-              return _buildSuperStarRow(entry.key + 1, entry.value);
-            }),
-          ],
-        ),
-      );
-    }
-
     return doc.save();
   }
 
@@ -1686,191 +1657,6 @@ class MatchPdfExporter {
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ===========================================================================
-  // SUPER STARS (TOP MATCH IMPACT) WIDGETS
-  // ===========================================================================
-  static pw.Widget _buildSuperStarPodiumBanner(
-    MatchSuperStar potm,
-    TeamPlayer? tp,
-  ) {
-    return pw.Container(
-      padding: const pw.EdgeInsets.all(12),
-      decoration: const pw.BoxDecoration(
-        color: AppPdfColors.goldTint,
-        borderRadius: pw.BorderRadius.all(pw.Radius.circular(10)),
-        border: pw.Border.fromBorderSide(
-          pw.BorderSide(color: AppPdfColors.gold, width: 1.2),
-        ),
-      ),
-      child: pw.Row(
-        crossAxisAlignment: pw.CrossAxisAlignment.center,
-        children: [
-          AppPdfTheme.buildPlayerEmblem(
-            photoPath: tp?.player.photoPath,
-            jerseyNumber: tp?.player.jerseyNumber ?? 0,
-            size: 40,
-          ),
-          pw.SizedBox(width: 12),
-          pw.Expanded(
-            child: pw.Column(
-              mainAxisSize: pw.MainAxisSize.min,
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Text(
-                  'PLAYER OF THE MATCH',
-                  style: pw.TextStyle(
-                    color: AppPdfColors.gold,
-                    fontSize: 8,
-                    fontWeight: pw.FontWeight.bold,
-                    letterSpacing: 0.9,
-                  ),
-                ),
-                pw.SizedBox(height: 2),
-                pw.Text(
-                  '${potm.playerName} (${potm.teamShort})',
-                  maxLines: 1,
-                  style: pw.TextStyle(
-                    color: AppPdfColors.textPrimary,
-                    fontSize: 12.5,
-                    fontWeight: pw.FontWeight.bold,
-                  ),
-                ),
-                pw.SizedBox(height: 1),
-                pw.Text(
-                  _formatStarContribution(potm),
-                  maxLines: 1,
-                  style: const pw.TextStyle(
-                    color: AppPdfColors.champagne,
-                    fontSize: 8.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          pw.SizedBox(width: 8),
-          pw.Column(
-            mainAxisSize: pw.MainAxisSize.min,
-            crossAxisAlignment: pw.CrossAxisAlignment.end,
-            children: [
-              pw.Text(
-                potm.totalPoints.toStringAsFixed(0),
-                style: pw.TextStyle(
-                  color: AppPdfColors.gold,
-                  fontSize: 19,
-                  fontWeight: pw.FontWeight.bold,
-                ),
-              ),
-              pw.Text(
-                'PTS',
-                style: pw.TextStyle(
-                  color: AppPdfColors.textMuted,
-                  fontSize: 7.5,
-                  fontWeight: pw.FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  static pw.Widget _buildSuperStarRow(int rank, MatchSuperStar star) {
-    final accent = switch (rank) {
-      1 => AppPdfColors.gold,
-      2 => AppPdfColors.silver,
-      3 => AppPdfColors.bronze,
-      _ => AppPdfColors.goldBorder,
-    };
-
-    return pw.Container(
-      margin: const pw.EdgeInsets.only(bottom: 6),
-      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      decoration: pw.BoxDecoration(
-        color: AppPdfColors.surface,
-        borderRadius: const pw.BorderRadius.all(pw.Radius.circular(7)),
-        border: pw.Border.all(
-          color: rank <= 3 ? accent : AppPdfColors.goldBorder,
-          width: rank <= 3 ? 0.9 : 0.6,
-        ),
-      ),
-      child: pw.Row(
-        crossAxisAlignment: pw.CrossAxisAlignment.center,
-        children: [
-          pw.Container(
-            width: 22,
-            height: 22,
-            decoration: pw.BoxDecoration(
-              color: AppPdfColors.surfaceElevated,
-              shape: pw.BoxShape.circle,
-              border: pw.Border.all(color: accent, width: 1.0),
-            ),
-            alignment: pw.Alignment.center,
-            child: pw.Text(
-              '$rank',
-              style: pw.TextStyle(
-                color: rank <= 3 ? accent : AppPdfColors.textMuted,
-                fontSize: 8.5,
-                fontWeight: pw.FontWeight.bold,
-              ),
-            ),
-          ),
-          pw.SizedBox(width: 10),
-          pw.Expanded(
-            child: pw.Column(
-              mainAxisSize: pw.MainAxisSize.min,
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Row(
-                  children: [
-                    pw.Flexible(
-                      child: pw.Text(
-                        star.playerName,
-                        maxLines: 1,
-                        style: pw.TextStyle(
-                          color: AppPdfColors.textPrimary,
-                          fontSize: 9.5,
-                          fontWeight: pw.FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    pw.SizedBox(width: 6),
-                    pw.Text(
-                      star.teamShort,
-                      style: pw.TextStyle(
-                        color: AppPdfColors.gold,
-                        fontSize: 8,
-                        fontWeight: pw.FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                pw.SizedBox(height: 1),
-                pw.Text(
-                  _formatStarContribution(star),
-                  maxLines: 1,
-                  style: const pw.TextStyle(
-                    color: AppPdfColors.textMuted,
-                    fontSize: 7.8,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          pw.SizedBox(width: 8),
-          pw.Text(
-            '${star.totalPoints.toStringAsFixed(0)} pts',
-            style: pw.TextStyle(
-              color: rank <= 3 ? accent : AppPdfColors.textPrimary,
-              fontSize: 9.5,
-              fontWeight: pw.FontWeight.bold,
             ),
           ),
         ],
